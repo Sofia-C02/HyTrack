@@ -143,21 +143,49 @@ python -m hytrack.tools.compute_deltas \
 
 ---
 
-## 6. Run Oracle Threshold Sweep & Tradeoff Curve
-Run from `HyTrack/` to sweep `delta_HOTA` thresholds and plot the accuracy–latency upper bound:
+## 6. Generate Oracle Labels, Evaluate `HyTrack`, & Plot Tradeoff Curve
+For each `delta_HOTA` threshold $\tau \in \{-\infty, -10, -5, 0, 2, 5, 10, 20, +\infty\}$, generate binary window labels (`0` = KF, `1` = RadarMOTR), evaluate `HyTrack` end-to-end on the full continuous sequences, and aggregate the results into the accuracy–latency tradeoff curve:
+
+### 6a. Generate Binary Window Labels (`0` = KF, `1` = RadarMOTR)
+Run from `HyTrack/` (example for $\tau = 0.0$):
 
 ```bash
-python -m hytrack.benchmarking.oracle_tradeoff \
-  --kf outputs/val_kf_w20_merged.csv \
-  --radarmotr outputs/val_radarmotr_w20_merged.csv \
+python -m hytrack.selectors.oracle labels \
   --deltas outputs/val_w20_deltas.csv \
-  --dataset-dir RadarMOTR/data/dataset/RDTrack/windowed-rdtrack-val \
+  --threshold 0.0 \
+  -o outputs/val_w20_labels_0.csv
+```
+
+### 6b. Evaluate `HyTrack` End-to-End on Full Sequences
+Run from `RadarMOTR/` (using `window_size=1` for full-sequence evaluation while `selector_window_size` sets the Oracle decision window):
+
+```bash
+mkdir -p data/trackers/rdtrack-val/hytrack_w20_oracle_0
+
+python eval.py with hytrack resnet18 latency \
+  split=val \
+  selector=oracle \
+  selector_window_size=20 \
+  oracle_labels_path=../outputs/val_w20_labels_0.csv \
+  tracker_dirname=hytrack_w20_oracle_0 | awk '/^\| Sequence.*HOTA/,/^\| COMBINED/' > data/trackers/rdtrack-val/hytrack_w20_oracle_0/metrics.md
+```
+
+### 6c. Aggregate Sweep Results & Plot Tradeoff Curve
+Run from `HyTrack/` after evaluating all thresholds (`neg_inf`, `neg_10`, `neg_5`, `0`, `2`, `5`, `10`, `20`, `pos_inf`):
+
+```bash
+python -m hytrack.selectors.oracle aggregate \
+  --deltas outputs/val_w20_deltas.csv \
+  --tracker-base RadarMOTR/data/trackers/rdtrack-val \
+  --window-size 20 \
   -n val_w20_oracle
 ```
 
-**Outputs created (inside `HyTrack/outputs/`):**
-* **Oracle Sweep Table:** `<split>_w{window_size}_oracle_curve.csv`
-* **Accuracy–Latency Tradeoff Plot:** `<split>_w{window_size}_oracle_tradeoff.png`
+**Outputs created:**
+* **Per-Threshold Window Labels (inside `HyTrack/outputs/`):** `<split>_w{window_size}_labels_{tag}.csv`
+* **End-to-End `HyTrack` Predictions & Metrics (inside `RadarMOTR/`):** `data/trackers/rdtrack-<split>/hytrack_w{window_size}_oracle_{tag}/` (`metrics.md` and `latency_sequence_summary.csv`)
+* **Oracle Sweep Table (inside `HyTrack/outputs/`):** `<split>_w{window_size}_oracle_curve.csv`
+* **Accuracy–Latency Tradeoff Plot (inside `HyTrack/outputs/`):** `<split>_w{window_size}_oracle_tradeoff.png`
 
 ---
 

@@ -33,8 +33,8 @@ def plot_window_ablation(
             raise FileNotFoundError(f'Missing curve CSV: {csv_path}')
 
         df = pd.read_csv(csv_path)
-        all_latencies.extend(df['avg_latency_ms'].tolist())
-        all_hotas.extend(df['weighted_HOTA'].tolist())
+        all_latencies.extend(df['mean_latency_ms'].tolist())
+        all_hotas.extend(df['HOTA'].tolist())
 
         pareto_df = df[df['threshold_delta_HOTA'] >= 0.0]
         dominated_df = df[df['threshold_delta_HOTA'] <= 0.0]
@@ -44,8 +44,8 @@ def plot_window_ablation(
         marker = style['marker']
 
         ax.plot(
-            pareto_df['avg_latency_ms'],
-            pareto_df['weighted_HOTA'],
+            pareto_df['mean_latency_ms'],
+            pareto_df['HOTA'],
             marker=marker,
             markersize=5.5,
             linewidth=2.2 if w == 20 else 1.6,
@@ -54,8 +54,8 @@ def plot_window_ablation(
             label=f'w = {w} frames (τ ≥ 0)',
         )
         ax.plot(
-            dominated_df['avg_latency_ms'],
-            dominated_df['weighted_HOTA'],
+            dominated_df['mean_latency_ms'],
+            dominated_df['HOTA'],
             marker=marker,
             markersize=4,
             linestyle='--',
@@ -66,9 +66,9 @@ def plot_window_ablation(
 
         kf_only = df.iloc[-1]
         radarmotr_only = df.iloc[0]
-        kf_points.append((kf_only['avg_latency_ms'], kf_only['weighted_HOTA']))
+        kf_points.append((kf_only['mean_latency_ms'], kf_only['HOTA']))
         radarmotr_points.append(
-            (radarmotr_only['avg_latency_ms'], radarmotr_only['weighted_HOTA'])
+            (radarmotr_only['mean_latency_ms'], radarmotr_only['HOTA'])
         )
 
         knee = df[df['threshold_delta_HOTA'] == 2.0]
@@ -76,7 +76,7 @@ def plot_window_ablation(
             row = knee.iloc[0]
             ax.annotate(
                 f'w={w} (τ=2)',
-                (row['avg_latency_ms'], row['weighted_HOTA']),
+                (row['mean_latency_ms'], row['HOTA']),
                 textcoords='offset points',
                 xytext=(6, 5),
                 fontsize=8,

@@ -155,13 +155,81 @@ python -m hytrack.tools.compute_deltas \
   --radarmotr "outputs/${RADARMOTR_OUT}_merged.csv" \
   -n "${DELTAS_OUT}"
 
-# Step 6: Run Oracle threshold sweep & plot tradeoff curve
-echo "[6/6] Running Oracle threshold sweep and generating tradeoff curve..."
-python -m hytrack.benchmarking.oracle_tradeoff \
-  --kf "outputs/${KF_OUT}_merged.csv" \
-  --radarmotr "outputs/${RADARMOTR_OUT}_merged.csv" \
+# Step 6: Generate 0/1 labels per threshold and evaluate HyTrack end-to-end
+echo "[6/6] Running end-to-end HyTrack Oracle sweep (split=${SPLIT}, w=${WINDOW_SIZE})..."
+THRESHOLDS=(-inf -10.0 -5.0 0.0 2.0 5.0 10.0 20.0 inf)
+
+format_tau_tag() {
+  case "$1" in
+    -inf) echo "neg_inf" ;;
+    inf)  echo "pos_inf" ;;
+    *)    echo "$1" | sed 's/-/neg_/g; s/\./p/g' ;;
+  esac
+}
+
+for TAU in "${THRESHOLDS[@]}"; do
+  TAG="$(format_tau_tag "$TAU")"
+  LABELS_CSV="${REPO_ROOT}/outputs/${SPLIT}_w${WINDOW_SIZE}_labels_${TAG}.csv"
+  HYTRACK_DIRNAME="hytrack_w${WINDOW_SIZE}_oracle_${TAG}"
+  HYTRACK_OUT_DIR="${RADARMOTR_DIR}/${TRACKER_BASE}/${HYTRACK_DIRNAME}"
+
+  echo "  -> Threshold tau=${TAU} (tag=${TAG})..."
+  cd "${REPO_ROOT}"
+  python -m hytrack.selectors.oracle labels \
+    --deltas "outputs/${DELTAS_OUT}.csv" \
+    --threshold "${TAU}" \
+    -o "${LABELS_CSV}"
+
+  mkdir -p "${HYTRACK_OUT_DIR}"
+  cd "${RADARMOTR_DIR}"
+  if [[ "$RUNS" -gt 1 ]]; then
+    # Warmup pass
+    python eval.py with hytrack resnet18 latency \
+      split="${SPLIT}" \
+      selector=oracle \
+      selector_window_size="${WINDOW_SIZE}" \
+      oracle_labels_path="${LABELS_CSV}" \
+      tracker_dirname="${HYTRACK_DIRNAME}" >/dev/null
+
+    LATENCY_VALUES=()
+    for ((i=1; i<=RUNS; i++)); do
+      python eval.py with hytrack resnet18 latency \
+        split="${SPLIT}" \
+        selector=oracle \
+        selector_window_size="${WINDOW_SIZE}" \
+        oracle_labels_path="${LABELS_CSV}" \
+        tracker_dirname="${HYTRACK_DIRNAME}" | awk '/^\| Sequence.*HOTA/,/^\| COMBINED/' > "${HYTRACK_OUT_DIR}/metrics.md"
+
+      RUN_LAT_CSV="${HYTRACK_OUT_DIR}/latency_sequence_summary_run${i}.csv"
+      cp "${HYTRACK_OUT_DIR}/latency_sequence_summary.csv" "${RUN_LAT_CSV}"
+
+      LAT_VAL=$(python -c "import pandas as pd; df=pd.read_csv('${RUN_LAT_CSV}'); print(df[df['sequence_id']=='COMBINED'].iloc[0]['mean_latency_ms'])")
+      LATENCY_VALUES+=("${LAT_VAL}")
+    done
+
+    # Write median COMBINED latency across timed runs back to latency_sequence_summary.csv
+    python -c "
+import numpy as np, pandas as pd
+vals = [float(x) for x in '${LATENCY_VALUES[*]}'.split()]
+df = pd.read_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv')
+df.loc[df['sequence_id']=='COMBINED', 'mean_latency_ms'] = float(np.median(vals))
+df.to_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv', index=False)
+"
+  else
+    python eval.py with hytrack resnet18 latency \
+      split="${SPLIT}" \
+      selector=oracle \
+      selector_window_size="${WINDOW_SIZE}" \
+      oracle_labels_path="${LABELS_CSV}" \
+      tracker_dirname="${HYTRACK_DIRNAME}" | awk '/^\| Sequence.*HOTA/,/^\| COMBINED/' > "${HYTRACK_OUT_DIR}/metrics.md"
+  fi
+done
+
+cd "${REPO_ROOT}"
+python -m hytrack.selectors.oracle aggregate \
   --deltas "outputs/${DELTAS_OUT}.csv" \
-  --dataset-dir "RadarMOTR/${DEST_DATASET}" \
+  --tracker-base "RadarMOTR/${TRACKER_BASE}" \
+  --window-size "${WINDOW_SIZE}" \
   -n "${ORACLE_OUT}"
 
 # Optional Step 7: Plot combined window ablation if >= 2 window curves exist for this split
@@ -191,6 +259,6 @@ echo "Done! Outputs saved to ${REPO_ROOT}/outputs/"
 echo "  - outputs/${ORACLE_OUT}_curve.csv"
 echo "  - outputs/${ORACLE_OUT}_tradeoff.png"
 if [[ -n "$ABLATION_NOTE" ]]; then
-  echo "${ABLATION_NOTE}"
+echo "${ABLATION_NOTE}"
 fi
 echo "============================================================"
