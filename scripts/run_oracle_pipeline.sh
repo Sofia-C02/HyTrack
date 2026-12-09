@@ -82,8 +82,8 @@ if [[ "$SKIP_BASELINES" == true ]]; then
   echo "[1/6] Skipping baseline prediction generation..."
 else
   echo "[1/6] Generating full-sequence baseline predictions..."
-  python eval.py with kf split="${SPLIT}" tracker_dirname=kf_baseline
-  python eval.py with radarmotr resnet18 split="${SPLIT}" tracker_dirname=radarmotr_baseline
+  python eval.py with kf split="${SPLIT}" window_size=1 tracker_dirname=kf_baseline
+  python eval.py with radarmotr resnet18 split="${SPLIT}" window_size=1 tracker_dirname=radarmotr_baseline
 fi
 
 # Step 2: Build windowed dataset & prediction directories
@@ -157,7 +157,7 @@ python -m hytrack.tools.compute_deltas \
 
 # Step 6: Generate 0/1 labels per threshold and evaluate HyTrack end-to-end
 echo "[6/6] Running end-to-end HyTrack Oracle sweep (split=${SPLIT}, w=${WINDOW_SIZE})..."
-THRESHOLDS=(-inf -10.0 -5.0 0.0 2.0 5.0 10.0 20.0 inf)
+THRESHOLDS=(-inf -10 -5 0 2 5 10 20 inf)
 
 format_tau_tag() {
   case "$1" in
@@ -177,7 +177,7 @@ for TAU in "${THRESHOLDS[@]}"; do
   cd "${REPO_ROOT}"
   python -m hytrack.selectors.oracle labels \
     --deltas "outputs/${DELTAS_OUT}.csv" \
-    --threshold "${TAU}" \
+    --threshold="${TAU}" \
     -o "${LABELS_CSV}"
 
   mkdir -p "${HYTRACK_OUT_DIR}"
@@ -186,6 +186,7 @@ for TAU in "${THRESHOLDS[@]}"; do
     # Warmup pass
     python eval.py with hytrack resnet18 latency \
       split="${SPLIT}" \
+      window_size=1 \
       selector=oracle \
       selector_window_size="${WINDOW_SIZE}" \
       oracle_labels_path="${LABELS_CSV}" \
@@ -195,6 +196,7 @@ for TAU in "${THRESHOLDS[@]}"; do
     for ((i=1; i<=RUNS; i++)); do
       python eval.py with hytrack resnet18 latency \
         split="${SPLIT}" \
+        window_size=1 \
         selector=oracle \
         selector_window_size="${WINDOW_SIZE}" \
         oracle_labels_path="${LABELS_CSV}" \
@@ -218,6 +220,7 @@ df.to_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv', index=False)
   else
     python eval.py with hytrack resnet18 latency \
       split="${SPLIT}" \
+      window_size=1 \
       selector=oracle \
       selector_window_size="${WINDOW_SIZE}" \
       oracle_labels_path="${LABELS_CSV}" \

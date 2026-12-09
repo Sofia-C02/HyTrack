@@ -13,7 +13,7 @@ Run from `HyTrack/` to execute Steps 1–6 end-to-end:
 # Sweep multiple window sizes on the validation split and plot combined ablation curve
 ./scripts/run_oracle_pipeline.sh -w 5 -r 3
 for w in 10 20 30; do
-  ./scripts/run_oracle_pipeline.sh -w "\$w" -r 3 --skip-baselines
+  ./scripts/run_oracle_pipeline.sh -w "$w" -r 3 --skip-baselines
 done
 
 # Final Oracle evaluation on the held-out test split (once ideal window size is chosen)
@@ -61,7 +61,7 @@ python -m hytrack.tools.build_windowed_dataset \
 ```
 
 **Outputs created (inside `RadarMOTR/`):**
-* **Windowed Ground Truth & Sequence Map:** `data/dataset/RDTrack/windowed-rdtrack-val` (and `data/dataset/RDTrack/seqmaps/windowed-rdtrack-val.txt`)
+* **Windowed Ground Truth & Sequence Maps:** `data/dataset/RDTrack/windowed-rdtrack-val` (and `data/dataset/RDTrack/windowed-rdtrack-val/seqmaps/all.txt` / `complete.txt`)
 * **Windowed Kalman Filter Predictions:** `data/trackers/rdtrack-val/kf_w{window_size}` (e.g., `kf_w20`)
 * **Windowed RadarMOTR Predictions:** `data/trackers/rdtrack-val/radarmotr_w{window_size}` (e.g., `radarmotr_w20`)
 
@@ -164,6 +164,7 @@ mkdir -p data/trackers/rdtrack-val/hytrack_w20_oracle_0
 
 python eval.py with hytrack resnet18 latency \
   split=val \
+  window_size=1 \
   selector=oracle \
   selector_window_size=20 \
   oracle_labels_path=../outputs/val_w20_labels_0.csv \

@@ -117,11 +117,11 @@ def plot_window_ablation(
     ax.set_xlim(0, max(all_latencies) * 1.1)
     ax.set_ylim(min(all_hotas) - 1.5, max(all_hotas) + 1.5)
     ax.set_title(
-        f'Oracle Accuracy vs. Average Latency Across Window Sizes ({split})',
+        f'End-to-End Oracle Accuracy vs. Latency Across Window Sizes ({split})',
         fontsize=12,
     )
-    ax.set_xlabel('Frame-Weighted Average Latency (ms / frame)', fontsize=10)
-    ax.set_ylabel('Frame-Weighted Window HOTA (%)', fontsize=10)
+    ax.set_xlabel('Mean Latency (ms / frame)', fontsize=10)
+    ax.set_ylabel('Sequence HOTA (%)', fontsize=10)
     ax.grid(True, linestyle='--', alpha=0.5)
     ax.legend(loc='lower right', fontsize=8.5)
 

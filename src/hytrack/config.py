@@ -19,7 +19,3 @@ MODEL_DIR = get_path('model_dir')
 
 # Internal
 OUTPUTS_DIR = PROJECT_ROOT / 'outputs'
-RESULTS_DIR = PROJECT_ROOT / 'results'
-SELECTOR_RESULTS_DIR = RESULTS_DIR / 'selector'
-BENCHMARK_RESULTS_DIR = RESULTS_DIR / 'benchmarking'
-TRACKING_RESULTS_DIR = RESULTS_DIR / 'tracking'
