@@ -1,14 +1,20 @@
-# ECE/CS528: HyTrack Research Project
+# HyTrack: Scene-Adaptive Radar Multi-Object Tracking for Real-Time Autonomous Driving
 
-This project extends RadarMOTR, a transformer neural network based on MOTRv2 that is able to track multiple objects in Range-Doppler maps. The objective of this project is to improve the performance of RadarMOTR through the implementation of a hybrid adaptive tracking approach (`hytrack`) along with model optimization.
+This is my final project for ECE/CS528. It extends RadarMOTR, a transformer neural network based on MOTRv2 that is able to track multiple objects in Range-Doppler maps. The objective of this project is to improve the performance of RadarMOTR through the implementation of a hybrid adaptive tracking approach (`hytrack`) along with model optimization.
 
 ## Repository Structure
 
 This project uses RadarMOTR as a Git submodule.
 
-- **Original repository:** [madeit07/RadarMOTR](https://github.com/madeit07/RadarMOTR)
-- **Main repository:** [HyTrack](https://github.com/Sofia-C02/HyTrack)
-- **RadarMOTR fork:** [Sofia-C02/RadarMOTR](https://github.com/Sofia-C02/RadarMOTR)
+- **Original repository:** [madeit07/RadarMOTR](https://github.com/madeit07/RadarMOTR.git)
+- **Main repository:** [HyTrack](https://github.com/Sofia-C02/HyTrack.git)
+- **RadarMOTR fork:** [Sofia-C02/RadarMOTR](https://github.com/Sofia-C02/RadarMOTR.git)
+
+## Pipelines and Documentation
+
+- **Oracle Pipeline:** See [`docs/oracle_pipeline.md`](docs/oracle_pipeline.md) or run `./scripts/run_oracle_pipeline.sh -w 20`.
+- **Learned Selector Pipeline:** See [`docs/learned_pipeline.md`](docs/learned_pipeline.md) or run `./scripts/run_learned_sweep.sh -w 20`.
+- **IEEE Figures:** Generate publication plots via `python -m hytrack.tools.plot_ieee_figures -s val -w 20 -t lr_clf`.
 
 ## Setup and Installation Steps
 
@@ -122,7 +128,7 @@ The project uses pytest for testing and Ruff for linting and formatting.
 From the project root, activate your environment and run:
 
 ```bash
-pip install -e ".[dev]" --no-deps
+pip install -e ".[dev,train,paper]" --no-deps
 ```
 
 ### Run Tests

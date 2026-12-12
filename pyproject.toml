@@ -6,18 +6,45 @@ build-backend = "setuptools.build_meta"
 name = "hytrack"
 version = "0.1.0"
 description = "Hybrid Kalman and Transformer multi-object tracking for AVs"
-requires-python = ">=3.10"
+readme = "README.md"
+requires-python = ">=3.11"
 dependencies = [
+    "filterpy",
+    "joblib",
     "matplotlib",
     "numpy",
+    "opencv-python-headless",
+    "packaging",
     "pandas",
+    "Pillow",
+    "pycocotools",
     "PyYAML",
+    "sacred",
+    "scikit-image",
+    "scipy",
+    "seaborn",
+    "tabulate",
+    "tqdm",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "ipykernel",
+    "jupyterlab",
     "pytest",
     "ruff",
+]
+train = [
+    "lightgbm",
+    "scikit-learn",
+    "shap",
+    "xgboost",
+]
+paper = [
+    "SciencePlots",
+]
+jetson = [
+    "jetson-stats",
 ]
 
 [tool.setuptools.packages.find]
@@ -30,7 +57,7 @@ pythonpath = [".", "RadarMOTR"]
 
 [tool.ruff]
 line-length = 88
-target-version = "py310"
+target-version = "py311"
 extend-exclude = ["RadarMOTR"]
 
 [tool.ruff.lint]

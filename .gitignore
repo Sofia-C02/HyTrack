@@ -31,6 +31,7 @@ outputs/
 *.pth
 *.pt
 *.ckpt
+*.joblib
 
 # Windows metadata
 *Zone.Identifier

@@ -69,7 +69,7 @@ class OracleSelector:
                 f'Duplicate Oracle label keys in {self.labels_csv}: {duplicates}'
             )
 
-        self.window_labels: dict[str, int] = {
+        self.window_labels = {
             str(seq): int(label) for seq, label in zip(df['Sequence'], df['label'])
         }
         for seq, label in self.window_labels.items():
@@ -173,7 +173,7 @@ def plot_oracle_curve(curve_df: pd.DataFrame, output_png: Path) -> None:
         marker='v',
         s=95,
         edgecolor='black',
-        linewidth=0.6,
+        linewidth=0.65,
         zorder=5,
         label=kf_label,
     )
@@ -184,7 +184,7 @@ def plot_oracle_curve(curve_df: pd.DataFrame, output_png: Path) -> None:
         marker='X',
         s=95,
         edgecolor='black',
-        linewidth=0.6,
+        linewidth=0.65,
         zorder=5,
         label=radarmotr_label,
     )
