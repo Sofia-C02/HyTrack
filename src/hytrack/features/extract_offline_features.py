@@ -3,15 +3,15 @@ from argparse import Namespace
 from pathlib import Path
 
 import pandas as pd
-from tqdm import tqdm
 import yaml
-
 from datasets.radartrack import (
     STANDARDIZATION,
     build_transforms,
     get_sequence_paths,
 )
 from eval import RadarDataset
+from tqdm import tqdm
+
 from hytrack.config import DATASET_DIR, RADARMOTR_DIR
 from hytrack.features.window_extractor import (
     FEATURE_COLUMNS,
@@ -37,6 +37,7 @@ def load_hytrack_args(split: str) -> Namespace:
     cfg['data_path'] = str(DATASET_DIR)
     cfg['split'] = split
     return Namespace(**cfg)
+
 
 def extract_offline_features(
     split: str,
@@ -66,7 +67,7 @@ def extract_offline_features(
         for idx in range(len(dataset)):
             frame = idx + 1
             raw_data = dataset[idx]
-            # Need to do this for KF since `augment_data: true` and `proposals_normalized: true`
+            # Unnormalize for KF (`augment_data: true`, `proposals_normalized: true`)
             kf_data = unnormalize_kf_inputs(raw_data, img_mean, img_std)
 
             # Build up the 20-frame history
@@ -86,7 +87,9 @@ def extract_offline_features(
     deltas_df = pd.read_csv(deltas_csv)
     deltas_df = deltas_df[deltas_df['Sequence'] != 'COMBINED'].copy()
 
-    merged_df = pd.merge(features_df, deltas_df, on='Sequence', how='inner', validate='one_to_one')
+    merged_df = pd.merge(
+        features_df, deltas_df, on='Sequence', how='inner', validate='one_to_one'
+    )
     if len(merged_df) != len(deltas_df):
         raise ValueError(
             f'Window count mismatch: extracted {len(features_df)} windows, '
@@ -95,11 +98,12 @@ def extract_offline_features(
 
     delta_cols = deltas_df.columns.drop('Sequence')
     ordered_cols = ['seq_id', 'window_id', 'Sequence', *FEATURE_COLUMNS, *delta_cols]
-    
+
     merged_df = merged_df[ordered_cols]
     merged_df.to_csv(output_csv, index=False)
-    
+
     return merged_df
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -140,7 +144,10 @@ def main() -> None:
         deltas_csv=args.deltas.resolve(),
         output_csv=args.output.resolve(),
     )
-    print(f'Saved {len(df)} window rows ({len(FEATURE_COLUMNS)} features) to {args.output}')
+    print(
+        f'Saved {len(df)} window rows ({len(FEATURE_COLUMNS)} features) '
+        f'to {args.output}'
+    )
 
 
 if __name__ == '__main__':

@@ -1,12 +1,11 @@
+import warnings
 from argparse import Namespace
 from collections import deque
-from typing import Callable
-import numpy.typing as npt
-import warnings
+from collections.abc import Callable
 
 import numpy as np
+import numpy.typing as npt
 import torch
-
 from trackers.kf import KFTracker
 
 # 24 frame-level features emitted by KFTracker.get_last_frame_stats()
@@ -88,6 +87,7 @@ FEATURE_COLUMNS = (
     + ('proposal_count_delta',)
 )
 
+
 # Convert RadarMOTR's standardized image and [0, 1] normalized proposals back
 # to raw image intensities and pixel coordinates [cx, cy, w, h] for KFTracker.
 def unnormalize_kf_inputs(
@@ -106,11 +106,11 @@ def unnormalize_kf_inputs(
     kf_targets['proposals'][:, :4] *= scale
     return kf_image, kf_targets
 
+
 # Aggregate a list of floats with a NaN-aware reducer (e.g., np.nanmean),
 # returning NaN if the list is empty without triggering RuntimeWarnings.
 def _nan_reduce(
-    values: list[float], 
-    func: Callable[[npt.NDArray[np.float64]], float | np.floating]
+    values: list[float], func: Callable[[npt.NDArray[np.float64]], float | np.floating]
 ) -> float:
     arr = np.asarray(values, dtype=np.float64)
     if arr.size == 0 or np.all(np.isnan(arr)):
@@ -118,6 +118,7 @@ def _nan_reduce(
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', category=RuntimeWarning)
         return float(func(arr))
+
 
 class WindowFeatureExtractor:
     def __init__(self, args: Namespace, window_size: int = 20):
@@ -175,7 +176,9 @@ class WindowFeatureExtractor:
             if np.isnan(past_mean_proposals):
                 proposal_count_delta = 0.0
             else:
-                proposal_count_delta = float(current_stats['proposal_count'] - past_mean_proposals)
+                proposal_count_delta = float(
+                    current_stats['proposal_count'] - past_mean_proposals
+                )
 
         for key in FRAME_FEATURE_KEYS:
             window_features[f'{key}_curr'] = float(current_stats[key])

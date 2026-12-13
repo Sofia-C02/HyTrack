@@ -26,6 +26,7 @@ env/
 *.log
 results/
 outputs/
+data/
 
 # Model weights
 *.pth

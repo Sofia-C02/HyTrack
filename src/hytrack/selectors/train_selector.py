@@ -1,11 +1,13 @@
-from pathlib import Path
 import warnings
+from pathlib import Path
 
 import lightgbm as lgb
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+import shap
+import xgboost as xgb
 from scipy.stats import spearmanr
 from sklearn.base import clone
 from sklearn.ensemble import RandomForestClassifier
@@ -26,8 +28,6 @@ from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from tqdm import tqdm
-import xgboost as xgb
-import shap
 
 ID_COLUMNS = {'seq_id', 'window_id', 'Sequence'}
 TARGET_COLUMNS = {
@@ -43,6 +43,7 @@ TAU = 0.0
 def get_feature_columns(df: pd.DataFrame) -> list[str]:
     excluded = ID_COLUMNS | TARGET_COLUMNS
     return [col for col in df.columns if col not in excluded]
+
 
 def get_uncorrelated_columns(
     x_train: pd.DataFrame,
@@ -75,25 +76,30 @@ def get_uncorrelated_columns(
     # Preserve original DataFrame column order
     return [non_constant_cols[i] for i in sorted(kept_indices)]
 
+
 def build_models_and_grids(seed: int = 42) -> dict[str, tuple[Pipeline, dict]]:
     # Define pipelines and hyperparameter search grids
     return {
         'lr_clf': (
-            Pipeline([
-                ('imp', SimpleImputer(strategy='median')),
-                ('scaler', StandardScaler()),
-                ('model', LogisticRegression(max_iter=1000, random_state=seed)),
-            ]),
+            Pipeline(
+                [
+                    ('imp', SimpleImputer(strategy='median')),
+                    ('scaler', StandardScaler()),
+                    ('model', LogisticRegression(max_iter=1000, random_state=seed)),
+                ]
+            ),
             {
                 'model__C': [0.05, 0.2, 0.5, 1.0, 2.0],
                 'model__penalty': ['l2'],
             },
         ),
         'rf_clf': (
-            Pipeline([
-                ('imp', SimpleImputer(strategy='median')),
-                ('model', RandomForestClassifier(random_state=seed)),
-            ]),
+            Pipeline(
+                [
+                    ('imp', SimpleImputer(strategy='median')),
+                    ('model', RandomForestClassifier(random_state=seed)),
+                ]
+            ),
             {
                 'model__n_estimators': [100, 200],
                 'model__max_depth': [2, 3, 4],
@@ -101,19 +107,21 @@ def build_models_and_grids(seed: int = 42) -> dict[str, tuple[Pipeline, dict]]:
             },
         ),
         'lgbm_clf': (
-            Pipeline([
-                ('imp', SimpleImputer(strategy='median')),
-                (
-                    'model',
-                    lgb.LGBMClassifier(
-                        subsample=0.8,
-                        subsample_freq=1,
-                        colsample_bytree=0.8,
-                        random_state=seed,
-                        verbose=-1,
+            Pipeline(
+                [
+                    ('imp', SimpleImputer(strategy='median')),
+                    (
+                        'model',
+                        lgb.LGBMClassifier(
+                            subsample=0.8,
+                            subsample_freq=1,
+                            colsample_bytree=0.8,
+                            random_state=seed,
+                            verbose=-1,
+                        ),
                     ),
-                ),
-            ]),
+                ]
+            ),
             {
                 'model__n_estimators': [50, 100],
                 'model__max_depth': [2, 3],
@@ -124,17 +132,19 @@ def build_models_and_grids(seed: int = 42) -> dict[str, tuple[Pipeline, dict]]:
             },
         ),
         'xgb_clf': (
-            Pipeline([
-                ('imp', SimpleImputer(strategy='median')),
-                (
-                    'model',
-                    xgb.XGBClassifier(
-                        colsample_bytree=0.8,
-                        eval_metric='logloss',
-                        random_state=seed,
+            Pipeline(
+                [
+                    ('imp', SimpleImputer(strategy='median')),
+                    (
+                        'model',
+                        xgb.XGBClassifier(
+                            colsample_bytree=0.8,
+                            eval_metric='logloss',
+                            random_state=seed,
+                        ),
                     ),
-                ),
-            ]),
+                ]
+            ),
             {
                 'model__n_estimators': [50, 100],
                 'model__max_depth': [2, 3],
@@ -144,6 +154,7 @@ def build_models_and_grids(seed: int = 42) -> dict[str, tuple[Pipeline, dict]]:
             },
         ),
     }
+
 
 def compute_shap_mean_abs(
     fitted_pipe: Pipeline,
@@ -163,7 +174,10 @@ def compute_shap_mean_abs(
         with warnings.catch_warnings():
             warnings.filterwarnings(
                 'ignore',
-                message='LightGBM binary classifier with TreeExplainer shap values output has changed',
+                message=(
+                    'LightGBM binary classifier with TreeExplainer shap values '
+                    'output has changed'
+                ),
                 category=UserWarning,
             )
             explainer = shap.TreeExplainer(model)
@@ -178,6 +192,7 @@ def compute_shap_mean_abs(
     # Average absolute SHAP values across validation rows
     mean_abs = np.mean(np.abs(shap_values), axis=0)
     return pd.Series(mean_abs, index=kept_columns)
+
 
 def select_features(
     x_train: pd.DataFrame,
@@ -232,11 +247,15 @@ def select_features(
     permutation_df = pd.DataFrame(permutation_records)
     shap_df = pd.DataFrame(shap_records) if shap_records else pd.DataFrame()
 
-    ranking_df = pd.DataFrame({
-        'feature': uncorr_cols,
-        'permutation_mean': [permutation_df[c].mean() for c in uncorr_cols],
-        'shap_mean': [shap_df[c].mean() for c in uncorr_cols] if not shap_df.empty else 0.0,
-    }).sort_values(by=['permutation_mean', 'shap_mean'], ascending=False)
+    ranking_df = pd.DataFrame(
+        {
+            'feature': uncorr_cols,
+            'permutation_mean': [permutation_df[c].mean() for c in uncorr_cols],
+            'shap_mean': [shap_df[c].mean() for c in uncorr_cols]
+            if not shap_df.empty
+            else 0.0,
+        }
+    ).sort_values(by=['permutation_mean', 'shap_mean'], ascending=False)
 
     ranked_features = ranking_df['feature'].tolist()
 
@@ -252,7 +271,9 @@ def select_features(
             pipe = clone(pipeline)
             with warnings.catch_warnings():
                 warnings.simplefilter('ignore')
-                pipe.fit(x_train.iloc[inner_train_idx][sub_columns], y_train[inner_train_idx])
+                pipe.fit(
+                    x_train.iloc[inner_train_idx][sub_columns], y_train[inner_train_idx]
+                )
 
             preds = pipe.predict_proba(x_train.iloc[inner_val_idx][sub_columns])[:, 1]
             fold_aps.append(average_precision_score(y_train[inner_val_idx], preds))
@@ -268,6 +289,7 @@ def select_features(
     best_k = next(k for k, mean_ap, _ in k_scores if mean_ap >= target_ap)
 
     return ranked_features[:best_k]
+
 
 def tune_hyperparameters(
     pipeline: Pipeline,
@@ -295,6 +317,7 @@ def tune_hyperparameters(
     # Return winning pipeline on all outer training sequences
     return search.best_estimator_
 
+
 def compute_evaluation_metrics(
     oof_scores: dict[str, np.ndarray],
     y: np.ndarray,
@@ -311,17 +334,22 @@ def compute_evaluation_metrics(
         rec = float(recall_score(y, preds, zero_division=0))
         f1 = float(f1_score(y, preds, zero_division=0))
 
-        summary_rows.append({
-            'model': name,
-            'oof_pr_auc': round(ap, 4),
-            'oof_roc_auc': round(auc, 4),
-            'oof_f1': round(f1, 4),
-            'oof_precision': round(prec, 4),
-            'oof_recall': round(rec, 4),
-        })
-    return pd.DataFrame(summary_rows).sort_values(
-        by='oof_pr_auc', ascending=False
-    ).reset_index(drop=True)
+        summary_rows.append(
+            {
+                'model': name,
+                'oof_pr_auc': round(ap, 4),
+                'oof_roc_auc': round(auc, 4),
+                'oof_f1': round(f1, 4),
+                'oof_precision': round(prec, 4),
+                'oof_recall': round(rec, 4),
+            }
+        )
+    return (
+        pd.DataFrame(summary_rows)
+        .sort_values(by='oof_pr_auc', ascending=False)
+        .reset_index(drop=True)
+    )
+
 
 def plot_confusion_matrix(
     y_true: np.ndarray,
@@ -340,6 +368,7 @@ def plot_confusion_matrix(
     ax.set_title(f'{model_name} Out-of-Fold Confusion Matrix (threshold={threshold})')
     plt.tight_layout()
     plt.show()
+
 
 def plot_class_distribution(
     y: np.ndarray,
@@ -370,6 +399,7 @@ def plot_class_distribution(
     plt.tight_layout()
     plt.show()
 
+
 def plot_roc_curves(
     y_true: np.ndarray,
     oof_scores: dict[str, np.ndarray],
@@ -386,13 +416,16 @@ def plot_roc_curves(
         )
 
     # Random guess
-    ax.plot([0, 1], [0, 1], linestyle='--', color='gray', label='Random Chance (AUC = 0.50)')
+    ax.plot(
+        [0, 1], [0, 1], linestyle='--', color='gray', label='Random Chance (AUC = 0.50)'
+    )
 
     ax.set_title('Out-of-Fold ROC Curve Sweep Across Thresholds')
     ax.grid(alpha=0.5)
     ax.legend(loc='lower right')
     plt.tight_layout()
     plt.show()
+
 
 # Offline
 # Used to see which probability thresholds to sweep
@@ -416,7 +449,9 @@ def plot_threshold_tradeoff(
     ax.plot(thresholds, f1s, label='F1 Score', linewidth=2.5)
     ax.plot(thresholds, precisions, label='Precision', linestyle='--')
     ax.plot(thresholds, recalls, label='Recall', linestyle='--')
-    ax.plot(thresholds, usage_rates, label='RadarMOTR Usage Rate', color='black', alpha=0.7)
+    ax.plot(
+        thresholds, usage_rates, label='RadarMOTR Usage Rate', color='black', alpha=0.7
+    )
 
     ax.set_title(f'{model_name} Offline Threshold Trade-Off Curve')
     ax.set_xlabel('Decision Threshold (t)')
@@ -426,6 +461,7 @@ def plot_threshold_tradeoff(
     ax.legend(loc='best')
     plt.tight_layout()
     plt.show()
+
 
 # Online
 def plot_learned_tradeoff(
@@ -475,7 +511,10 @@ def plot_learned_tradeoff(
         edgecolor='black',
         linewidth=0.6,
         zorder=5,
-        label=f'Oracle τ=0 Target ({oracle_tau0["HOTA"]:.1f} HOTA, {oracle_tau0["mean_latency_ms"]:.1f} ms)',
+        label=(
+            f'Oracle τ=0 Target ({oracle_tau0["HOTA"]:.1f} HOTA, '
+            f'{oracle_tau0["mean_latency_ms"]:.1f} ms)'
+        ),
     )
     ax.annotate(
         f'Oracle τ=0 ({oracle_tau0["radarmotr_usage_pct"]:.0f}% RadarMOTR)',
@@ -500,7 +539,10 @@ def plot_learned_tradeoff(
             edgecolor='black',
             linewidth=0.6,
             zorder=5,
-            label=f'Learned {model_name} (t={thresh:.2f}: {row["HOTA"]:.1f} HOTA, {row["mean_latency_ms"]:.1f} ms)',
+            label=(
+                f'Learned {model_name} (t={thresh:.2f}: {row["HOTA"]:.1f} HOTA, '
+                f'{row["mean_latency_ms"]:.1f} ms)'
+            ),
         )
         ax.annotate(
             f't={thresh:.2f}',
@@ -577,7 +619,9 @@ def plot_learned_tradeoff(
         edgecolor='black',
         linewidth=0.6,
         zorder=5,
-        label=f'KF Only ({kf_only["HOTA"]:.1f} HOTA, {kf_only["mean_latency_ms"]:.1f} ms)',
+        label=(
+            f'KF Only ({kf_only["HOTA"]:.1f} HOTA, {kf_only["mean_latency_ms"]:.1f} ms)'
+        ),
     )
     ax.scatter(
         [radarmotr_only['mean_latency_ms']],
@@ -588,17 +632,25 @@ def plot_learned_tradeoff(
         edgecolor='black',
         linewidth=0.6,
         zorder=5,
-        label=f'RadarMOTR Only ({radarmotr_only["HOTA"]:.1f} HOTA, {radarmotr_only["mean_latency_ms"]:.1f} ms)',
+        label=(
+            f'RadarMOTR Only ({radarmotr_only["HOTA"]:.1f} HOTA, '
+            f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
+        ),
     )
 
-    all_latencies = pd.concat([oracle_df['mean_latency_ms'], learned_df['mean_latency_ms']])
+    all_latencies = pd.concat(
+        [oracle_df['mean_latency_ms'], learned_df['mean_latency_ms']]
+    )
     all_hotas = pd.concat([oracle_df['HOTA'], learned_df['HOTA']])
 
     ax.set_xlim(0, all_latencies.max() * 1.1)
     y_mid = (all_hotas.min() + all_hotas.max()) / 2.0
     half_span = max((all_hotas.max() - all_hotas.min()) / 2.0 + 1.5, 3.0)
     ax.set_ylim(y_mid - half_span, y_mid + half_span)
-    ax.set_title(f'End-to-End HyTrack Learned Selector vs. Oracle Tradeoff (w={window_size})', fontsize=12)
+    ax.set_title(
+        f'End-to-End HyTrack Learned Selector vs. Oracle Tradeoff (w={window_size})',
+        fontsize=12,
+    )
     ax.set_xlabel('Mean Latency (ms / frame)', fontsize=10)
     ax.set_ylabel('Sequence HOTA (%)', fontsize=10)
     ax.grid(True, linestyle='--', alpha=0.5)
@@ -613,6 +665,7 @@ def plot_learned_tradeoff(
     else:
         plt.close(fig)
 
+
 def summarize_fold_consensus(
     summary_df: pd.DataFrame,
     fold_logs: dict[str, list[dict]],
@@ -625,14 +678,14 @@ def summarize_fold_consensus(
     n_folds = len(logs)
 
     # Count how many folds each feature survived selection
-    feature_counts = (
-        pd.Series([feature for row in logs for feature in row['selected_features']])
-        .value_counts()
-    )
+    feature_counts = pd.Series(
+        [feature for row in logs for feature in row['selected_features']]
+    ).value_counts()
 
     # Find the majority-vote value for each tuned hyperparameter
     params_df = pd.json_normalize([row['best_params'] for row in logs])
-    chosen_params = {col.removeprefix('model__'): params_df[col].mode().iloc[0]
+    chosen_params = {
+        col.removeprefix('model__'): params_df[col].mode().iloc[0]
         for col in params_df.columns
     }
 
@@ -647,6 +700,7 @@ def summarize_fold_consensus(
         print(f'  {param}: {val} ({win_count}/{n_folds} folds)')
 
     return feature_counts, chosen_params
+
 
 def run_nested_cv(
     df: pd.DataFrame,
@@ -670,7 +724,9 @@ def run_nested_cv(
     # Iterate through outer held-out sequences and candidate models
     total_steps = n_outer_splits * len(models_and_grids)
     with tqdm(total=total_steps, desc='Nested LOSO CV') as pbar:
-        for fold_idx, (train_idx, val_idx) in enumerate(outer_gkf.split(X, y, groups=groups)):
+        for fold_idx, (train_idx, val_idx) in enumerate(
+            outer_gkf.split(X, y, groups=groups)
+        ):
             x_train, x_val = X.iloc[train_idx], X.iloc[val_idx]
             y_train = y[train_idx]
             groups_train = groups[train_idx]
@@ -705,16 +761,22 @@ def run_nested_cv(
                 )
 
                 # Out-of-fold prediction
-                oof_preds[name][val_idx] = best_pipe.predict_proba(x_val[best_features])[:, 1]
+                oof_preds[name][val_idx] = best_pipe.predict_proba(
+                    x_val[best_features]
+                )[:, 1]
 
                 # Log selected features and tuned hyperparameters for this outer fold
-                fold_logs[name].append({
-                    'outer_fold': fold_idx,
-                    'val_seq_id': val_seq,
-                    'n_selected_features': len(best_features),
-                    'selected_features': best_features,
-                    'best_params': {k: best_pipe.get_params()[k] for k in param_grid},
-                })
+                fold_logs[name].append(
+                    {
+                        'outer_fold': fold_idx,
+                        'val_seq_id': val_seq,
+                        'n_selected_features': len(best_features),
+                        'selected_features': best_features,
+                        'best_params': {
+                            k: best_pipe.get_params()[k] for k in param_grid
+                        },
+                    }
+                )
                 pbar.update(1)
 
     # Add uniform random baseline

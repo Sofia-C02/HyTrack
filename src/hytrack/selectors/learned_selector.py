@@ -1,9 +1,8 @@
 import argparse
-from pathlib import Path
 import warnings
+from pathlib import Path
 
 import joblib
-import numpy as np
 import pandas as pd
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -26,17 +25,20 @@ HYPERPARAMETERS = {
 
 
 def _build_lr_pipeline(seed: int = 42) -> Pipeline:
-    return Pipeline([
-        ('imp', SimpleImputer(strategy='median')),
-        ('scaler', StandardScaler()),
-        (
-            'model',
-            LogisticRegression(
-                **HYPERPARAMETERS,
-                random_state=seed,
+    return Pipeline(
+        [
+            ('imp', SimpleImputer(strategy='median')),
+            ('scaler', StandardScaler()),
+            (
+                'model',
+                LogisticRegression(
+                    **HYPERPARAMETERS,
+                    random_state=seed,
+                ),
             ),
-        ),
-    ])
+        ]
+    )
+
 
 def export_selector_artifact(
     features_csv: Path,
@@ -77,6 +79,7 @@ def export_selector_artifact(
     }
     joblib.dump(artifact, output_path)
 
+
 class LearnedSelector:
     def __init__(
         self,
@@ -86,7 +89,9 @@ class LearnedSelector:
         use_oof: bool = True,
     ):
         if not model_path.is_file():
-            raise FileNotFoundError(f'Learned selector .joblib file not found at: {model_path}')
+            raise FileNotFoundError(
+                f'Learned selector .joblib file not found at: {model_path}'
+            )
 
         artifact = joblib.load(model_path)
         self.feature_cols = artifact['features']
@@ -131,6 +136,7 @@ class LearnedSelector:
         self.current_decision = prob >= self.threshold
         return self.current_decision
 
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Export learned selector artifact.')
     parser.add_argument('-f', '--features', type=Path, required=True)
@@ -146,6 +152,7 @@ def main() -> None:
         seed=args.seed,
     )
     print(f'Saved learned selector artifact to {args.output}')
+
 
 if __name__ == '__main__':
     main()

@@ -5,8 +5,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from hytrack.tools.merge_metrics import md_to_csv
 from hytrack.config import OUTPUTS_DIR
+from hytrack.tools.merge_metrics import md_to_csv
 
 # -inf: 100% RadarMOTR
 # inf: 100% KF
@@ -47,7 +47,7 @@ def generate_oracle_labels(
 
 
 class OracleSelector:
-    """Window-level Oracle selector that maps (seq_id, frame) to 0 (KF) or 1 (RadarMOTR)."""
+    """Window-level Oracle selector mapping (seq_id, frame) to 0 or 1."""
 
     def __init__(self, labels_csv: Path, window_size: int):
         if not labels_csv.is_file():
@@ -61,7 +61,8 @@ class OracleSelector:
         df = pd.read_csv(self.labels_csv)
         if 'Sequence' not in df.columns or 'label' not in df.columns:
             raise ValueError(
-                f'Oracle labels CSV must contain "Sequence" and "label" columns: {self.labels_csv}'
+                'Oracle labels CSV must contain "Sequence" and "label" columns: '
+                f'{self.labels_csv}'
             )
         if df['Sequence'].duplicated().any():
             duplicates = df.loc[df['Sequence'].duplicated(), 'Sequence'].tolist()
@@ -70,7 +71,8 @@ class OracleSelector:
             )
 
         self.window_labels = {
-            str(seq): int(label) for seq, label in zip(df['Sequence'], df['label'])
+            str(seq): int(label)
+            for seq, label in zip(df['Sequence'], df['label'], strict=True)
         }
         for seq, label in self.window_labels.items():
             if label not in (0, 1):
@@ -101,6 +103,7 @@ def parse_combined_tracking(md_path: Path) -> dict[str, float]:
         'AssA': round(float(row['AssA']), 2),
     }
 
+
 def parse_combined_latency(seq_summary_csv: Path) -> dict[str, float]:
     df = pd.read_csv(seq_summary_csv)
     combined = df[df['sequence_id'] == 'COMBINED']
@@ -111,6 +114,7 @@ def parse_combined_latency(seq_summary_csv: Path) -> dict[str, float]:
         'mean_latency_ms': round(float(row['mean_latency_ms']), 2),
         'p95_latency_ms': round(float(row['p95_latency_ms']), 2),
     }
+
 
 def parse_combined_jetson(jetson_summary_csv: Path) -> dict[str, float]:
     if not jetson_summary_csv.is_file():
@@ -125,6 +129,7 @@ def parse_combined_jetson(jetson_summary_csv: Path) -> dict[str, float]:
         'peak_ram_mb': round(float(row['peak_ram_mb']), 2),
         'energy_per_frame_j': round(float(row['energy_per_frame_j']), 4),
     }
+
 
 def aggregate_oracle_results(
     deltas_csv: Path,
@@ -249,25 +254,52 @@ def plot_oracle_curve(curve_df: pd.DataFrame, output_png: Path) -> None:
     fig.savefig(output_png)
     plt.close(fig)
 
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description='Oracle label generator and curve plotter.')
+    parser = argparse.ArgumentParser(
+        description='Oracle label generator and curve plotter.'
+    )
     subparsers = parser.add_subparsers(dest='command', required=True)
 
-    labels_p = subparsers.add_parser('labels', help='Generate 0/1 window labels from deltas CSV.')
-    labels_p.add_argument('--deltas', type=Path, required=True, help='Path to *_deltas.csv')
-    labels_p.add_argument('--threshold', type=float, default=0.0, help='delta_HOTA threshold tau (default: 0.0)')
-    labels_p.add_argument('-o', '--output', type=Path, required=True, help='Output labels CSV path')
+    labels_p = subparsers.add_parser(
+        'labels', help='Generate 0/1 window labels from deltas CSV.'
+    )
+    labels_p.add_argument(
+        '--deltas', type=Path, required=True, help='Path to *_deltas.csv'
+    )
+    labels_p.add_argument(
+        '--threshold',
+        type=float,
+        default=0.0,
+        help='delta_HOTA threshold tau (default: 0.0)',
+    )
+    labels_p.add_argument(
+        '-o', '--output', type=Path, required=True, help='Output labels CSV path'
+    )
 
-    eval_p = subparsers.add_parser('aggregate', help='Aggregate end-to-end HyTrack runs into curve CSV & plot.')
-    eval_p.add_argument('--deltas', type=Path, required=True, help='Path to *_deltas.csv')
-    eval_p.add_argument('--tracker-base', type=Path, required=True, help='Directory containing hytrack_w{w}_oracle_* outputs')
+    eval_p = subparsers.add_parser(
+        'aggregate', help='Aggregate end-to-end HyTrack runs into curve CSV & plot.'
+    )
+    eval_p.add_argument(
+        '--deltas', type=Path, required=True, help='Path to *_deltas.csv'
+    )
+    eval_p.add_argument(
+        '--tracker-base',
+        type=Path,
+        required=True,
+        help='Directory containing hytrack_w{w}_oracle_* outputs',
+    )
     eval_p.add_argument('--window-size', type=int, required=True, help='Window size w')
-    eval_p.add_argument('-n', '--name', type=str, required=True, help='Output prefix in outputs/')
+    eval_p.add_argument(
+        '-n', '--name', type=str, required=True, help='Output prefix in outputs/'
+    )
 
     args = parser.parse_args()
 
     if args.command == 'labels':
-        generate_oracle_labels(args.deltas, threshold=args.threshold, output_csv=args.output)
+        generate_oracle_labels(
+            args.deltas, threshold=args.threshold, output_csv=args.output
+        )
     elif args.command == 'aggregate':
         curve_df = aggregate_oracle_results(
             deltas_csv=args.deltas,

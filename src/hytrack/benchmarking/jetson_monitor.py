@@ -1,9 +1,9 @@
 import csv
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from statistics import mean
-import threading
-import time
 from typing import TypeVar
 
 T = TypeVar('T')
@@ -11,7 +11,7 @@ T = TypeVar('T')
 
 # https://github.com/rbonghi/jetson_stats/blob/master/jtop/jtop.py
 class JetsonMonitor:
-    '''Collect and summarize Jetson power and memory measurements.'''
+    """Collect and summarize Jetson power and memory measurements."""
 
     def __init__(self, interval: float = 0.5):
         self.interval = interval
@@ -69,12 +69,14 @@ class JetsonMonitor:
                         'total_power_w': rail_total_power / 1000.0,
                     }
 
-                self.samples.append({
-                    'timestamp': time.perf_counter(),
-                    'ram_used_mb': ram_used_mb,
-                    'total_power_w': total_power_w,
-                    'rails': rails,
-                })
+                self.samples.append(
+                    {
+                        'timestamp': time.perf_counter(),
+                        'ram_used_mb': ram_used_mb,
+                        'total_power_w': total_power_w,
+                        'rails': rails,
+                    }
+                )
                 self.stop_event.wait(self.interval)
 
     # E = P * t
@@ -135,7 +137,7 @@ class JetsonMonitor:
 
 
 class SequenceJetsonMonitor(JetsonMonitor):
-    '''Collect Jetson power and memory measurements grouped by sequence.'''
+    """Collect Jetson power and memory measurements grouped by sequence."""
 
     def __init__(self, interval: float = 0.5):
         super().__init__(interval=interval)
@@ -196,7 +198,7 @@ class SequenceJetsonMonitor(JetsonMonitor):
         return row
 
     def save_sequence_summary_csv(self, filepath: str) -> None:
-        '''Save per-sequence and combined Jetson summaries to CSV.'''
+        """Save per-sequence and combined Jetson summaries to CSV."""
         # Per sequence results
         rows = [
             {
