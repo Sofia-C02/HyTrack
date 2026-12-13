@@ -9,6 +9,9 @@ Run from `HyTrack/` to sweep probability thresholds \(t \in [0.40, 0.60]\) on `v
 # Validation threshold sweep (w=20, model=lr_clf, OOF enabled automatically)
 ./scripts/run_learned_sweep.sh -w 20 -s val -r 3
 
+# Enable Jetson power and memory monitoring on Orin Nano
+./scripts/run_learned_sweep.sh -w 20 -s val -r 3 --jetson
+
 # Reuse completed threshold runs and median-aggregate latency across 3 timed runs
 ./scripts/run_learned_sweep.sh -w 20 -r 3 --skip-existing
 
@@ -22,6 +25,7 @@ Run from `HyTrack/` to sweep probability thresholds \(t \in [0.40, 0.60]\) on `v
 * `-T, --threshold`: Single probability threshold to evaluate instead of sweeping `[0.40, 0.60]` (recommended for `test`).
 * `-s, --split`: Dataset split (`val` sets `selector_use_oof=True`; `test` sets `selector_use_oof=False`).
 * `-r, --runs`: Number of timed latency runs to median-aggregate (default: `1`; runs 1 discarded warmup pass when `> 1`).
+* `--jetson`: Enable Jetson power and memory monitoring (passes `jetson` config to `eval.py` and adds `mean_power_w`, `peak_ram_mb`, and `energy_per_frame_j` to the summary CSV).
 * `--skip-existing`: Skip threshold runs that already have `metrics.md` and `latency_sequence_summary.csv`.
 
 > **Note on Output Naming:** When using `run_learned_sweep.sh`, all generated files in `HyTrack/outputs/` are prefixed with `<split>_w<window_size>_<model_tag>_` (e.g., `val_w20_lr_clf_sweep.csv` for sweeps, or `test_w20_lr_clf_t0p48.csv` for single-threshold evaluation).
@@ -112,6 +116,6 @@ Run from `HyTrack/` using the single operating threshold locked in from `val` (e
 * If $P(\Delta\text{HOTA} > \tau) \ge t$, `HyTrack` synchronizes active KF states (`_sync_kf_to_radarmotr`) and runs `RadarMOTR` for that window; otherwise, it runs `KFTracker` and maintains bidirectional ID links.
 
 **Outputs created:**
-* **End-to-End `HyTrack` Predictions & Metrics (inside `RadarMOTR/`):** `data/trackers/rdtrack-<split>/hytrack_w{window_size}_{model_tag}_t{tag}/` (`metrics.md` and `latency_sequence_summary.csv`).
+* **End-to-End `HyTrack` Predictions & Metrics (inside `RadarMOTR/`):** `data/trackers/rdtrack-<split>/hytrack_w{window_size}_{model_tag}_t{tag}/` (`metrics.md`, `latency_sequence_summary.csv`, and optional `jetson_sequence_summary.csv`).
 * **Aggregated Summary Table (inside `HyTrack/outputs/`):** `<split>_w{window_size}_{model_tag}_sweep.csv` (for sweeps) or `<split>_w{window_size}_{model_tag}_t{tag}.csv` (for single-threshold evaluation).
 * **Accuracy–Latency Tradeoff Plot (inside `HyTrack/outputs/`):** `<split>_w{window_size}_{model_tag}_tradeoff.png` (or `<split>_w{window_size}_{model_tag}_t{tag}_tradeoff.png`).

@@ -1,35 +1,43 @@
-import time
-import threading
+import csv
+from pathlib import Path
 from statistics import mean
+import threading
+import time
 from typing import Callable, TypeVar
 
 T = TypeVar('T')
 
 
-# https://github.com/rbonghi/jetson_stats/blob/master/jtop/jtop.py
+# https://github.com
 class JetsonMonitor:
-    '''Collect system-wide memory and power consumption measurements.'''
+    """Collect system-wide memory and power consumption measurements."""
 
     def __init__(self, interval: float = 1.0):
         self.interval = interval
         self.samples: list[dict] = []
         self.thread = None
         self.stop_event = threading.Event()
+        self.start_time = 0.0
+        self.stop_time = 0.0
 
     def start(self) -> None:
         self.samples.clear()
         self.stop_event.clear()
+        self.start_time = time.perf_counter()
+        self.stop_time = self.start_time
 
         self.thread = threading.Thread(
             target=self._monitor,
-            daemon=True
+            daemon=True,
         )
         self.thread.start()
 
     def stop(self) -> None:
         self.stop_event.set()
-        self.thread.join()
-        self.thread = None
+        if self.thread is not None:
+            self.thread.join()
+            self.thread = None
+        self.stop_time = time.perf_counter()
 
     def measure(self, function: Callable[..., T], *args) -> T:
         self.start()
@@ -40,7 +48,7 @@ class JetsonMonitor:
 
     def _monitor(self) -> None:
         from jtop import jtop
-        
+
         with jtop() as jetson:
             while not self.stop_event.is_set() and jetson.ok():
                 # RAM measurements in KB
@@ -56,9 +64,8 @@ class JetsonMonitor:
                 rails = {}
                 for name, rail in power_data['rail'].items():
                     rail_total_power = rail['power']
-                    
                     rails[name] = {
-                        "total_power_w": rail_total_power / 1000.0,
+                        'total_power_w': rail_total_power / 1000.0,
                     }
 
                 self.samples.append({
@@ -71,52 +78,134 @@ class JetsonMonitor:
 
     # E = P * t
     def calculate_total_energy(self) -> float:
-        total_energy = 0.0
+        if not self.samples:
+            return 0.0
         if len(self.samples) < 2:
-            return total_energy
-        
+            elapsed_s = max(0.0, self.stop_time - self.start_time)
+            return self.samples[0]['total_power_w'] * elapsed_s
+
+        total_energy = 0.0
         for i in range(len(self.samples) - 1):
             s1 = self.samples[i]
             s2 = self.samples[i + 1]
 
             delta_t = s2['timestamp'] - s1['timestamp']
-
             avg_power = (s1['total_power_w'] + s2['total_power_w']) / 2.0
-
             total_energy += avg_power * delta_t
 
         return total_energy
 
-    def summary(self, n_frames: int) -> dict:
-        if not self.samples:
-            raise ValueError('No Jetson measurements available.')
+    @staticmethod
+    def _summarize(
+        samples: list[dict],
+        n_frames: int,
+        energy_j: float,
+    ) -> dict:
+        ram_values = [sample['ram_used_mb'] for sample in samples]
+        power_values = [sample['total_power_w'] for sample in samples]
 
-        ram_values = [sample['ram_used_mb'] for sample in self.samples]
-
-        power_values = [sample['total_power_w'] for sample in self.samples]
-
-        energy_j = self.calculate_total_energy()
-
-        rails_data = {}
-        for sample in self.samples:
+        rails_data: dict[str, list[float]] = {}
+        for sample in samples:
             for name, rail in sample['rails'].items():
-                if name not in rails_data:
-                    rails_data[name] = []
-                rails_data[name].append(rail['total_power_w'])
+                rails_data.setdefault(name, []).append(rail['total_power_w'])
 
-        mean_rails_power = {}
-        for name, rail_total_power in rails_data.items():
-            mean_rails_power[name] = {
-                'mean_power_w': mean(rail_total_power)
-            }
+        mean_rails_power = {
+            name: {'mean_power_w': mean(rail_total_power)}
+            for name, rail_total_power in rails_data.items()
+        }
 
         return {
-            'n_samples': len(self.samples),
+            'n_frames': n_frames,
+            'n_samples': len(samples),
             'mean_ram_mb': mean(ram_values),
             'peak_ram_mb': max(ram_values),
             'mean_power_w': mean(power_values),
             'peak_power_w': max(power_values),
             'rails': mean_rails_power,
             'energy_j': energy_j,
-            'energy_per_frame_j': energy_j / n_frames
+            'energy_per_frame_j': energy_j / n_frames,
         }
+
+    def summary(self, n_frames: int) -> dict:
+        if not self.samples:
+            raise ValueError('No Jetson measurements available.')
+
+        return self._summarize(self.samples, n_frames, self.calculate_total_energy())
+
+
+class SequenceJetsonMonitor(JetsonMonitor):
+    """Collect Jetson power and memory measurements grouped by sequence."""
+
+    def __init__(self, interval: float = 0.5):
+        super().__init__(interval=interval)
+        self.records: dict[str, dict] = {}
+        self.sequence_id: str | None = None
+
+    def set_sequence(self, sequence_id: str) -> None:
+        self.sequence_id = sequence_id
+        self.records[sequence_id] = {
+            'samples': [],
+            'n_frames': 0,
+            'energy_j': 0.0,
+        }
+
+    def record_sequence(self, n_frames: int) -> None:
+        if self.sequence_id is None:
+            raise ValueError('set_sequence must be called before record_sequence.')
+        self.records[self.sequence_id] = {
+            'samples': list(self.samples),
+            'n_frames': n_frames,
+            'energy_j': self.calculate_total_energy(),
+        }
+
+    def sequence_summary(self) -> dict[str, dict]:
+        summaries = {}
+        for sequence_id, record in self.records.items():
+            if not record['samples']:
+                continue
+            summaries[sequence_id] = self._summarize(
+                record['samples'],
+                record['n_frames'],
+                record['energy_j'],
+            )
+        return summaries
+
+    def combined_summary(self) -> dict:
+        all_samples = [
+            sample
+            for record in self.records.values()
+            for sample in record['samples']
+        ]
+        if not all_samples:
+            raise ValueError('No Jetson measurements available.')
+
+        total_frames = sum(record['n_frames'] for record in self.records.values())
+        total_energy = sum(record['energy_j'] for record in self.records.values())
+        return self._summarize(all_samples, total_frames, total_energy)
+
+    @staticmethod
+    def _flatten_row(sequence_id: str, summary: dict) -> dict:
+        row = {
+            'sequence_id': sequence_id,
+            **{k: v for k, v in summary.items() if k != 'rails'},
+        }
+        for rail_name, rail_stats in summary['rails'].items():
+            row[f'{rail_name}_mean_power_w'] = rail_stats['mean_power_w']
+        return row
+
+    def save_sequence_summary_csv(self, filepath: str) -> None:
+        """Save per-sequence and combined Jetson summaries to CSV."""
+        seq_summaries = self.sequence_summary()
+        if not seq_summaries:
+            return
+
+        rows = [
+            self._flatten_row(sequence_id, summary)
+            for sequence_id, summary in seq_summaries.items()
+        ]
+        rows.append(self._flatten_row('COMBINED', self.combined_summary()))
+
+        with Path(filepath).open('w', newline='') as f:
+            writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(rows)

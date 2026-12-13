@@ -87,21 +87,44 @@ class OracleSelector:
         return self.window_labels[window_key] == 1
 
 
-def parse_combined_hota(md_path: Path) -> float:
+def parse_combined_tracking(md_path: Path) -> dict[str, float]:
     csv_path = md_path.with_suffix('.csv')
     md_to_csv(md_path, csv_path)
     df = pd.read_csv(csv_path)
     combined = df[df['Sequence'] == 'COMBINED']
     if combined.empty:
         raise ValueError(f'Could not find COMBINED row in {md_path}')
-    return float(combined.iloc[0]['HOTA'])
+    row = combined.iloc[0]
+    return {
+        'HOTA': round(float(row['HOTA']), 2),
+        'DetA': round(float(row['DetA']), 2),
+        'AssA': round(float(row['AssA']), 2),
+    }
 
-def parse_combined_latency(seq_summary_csv: Path) -> float:
+def parse_combined_latency(seq_summary_csv: Path) -> dict[str, float]:
     df = pd.read_csv(seq_summary_csv)
     combined = df[df['sequence_id'] == 'COMBINED']
     if combined.empty:
         raise ValueError(f'Could not find COMBINED row in {seq_summary_csv}')
-    return float(combined.iloc[0]['mean_latency_ms'])
+    row = combined.iloc[0]
+    return {
+        'mean_latency_ms': round(float(row['mean_latency_ms']), 2),
+        'p95_latency_ms': round(float(row['p95_latency_ms']), 2),
+    }
+
+def parse_combined_jetson(jetson_summary_csv: Path) -> dict[str, float]:
+    if not jetson_summary_csv.is_file():
+        return {}
+    df = pd.read_csv(jetson_summary_csv)
+    combined = df[df['sequence_id'] == 'COMBINED']
+    if combined.empty:
+        return {}
+    row = combined.iloc[0]
+    return {
+        'mean_power_w': round(float(row['mean_power_w']), 3),
+        'peak_ram_mb': round(float(row['peak_ram_mb']), 2),
+        'energy_per_frame_j': round(float(row['energy_per_frame_j']), 4),
+    }
 
 def aggregate_oracle_results(
     deltas_csv: Path,
@@ -115,19 +138,22 @@ def aggregate_oracle_results(
         radarmotr_pct = 100.0 * labels_df['label'].mean()
 
         run_dir = tracker_base / f'hytrack_w{window_size}_oracle_{tag}'
-        hota = parse_combined_hota(run_dir / 'metrics.md')
-        latency_ms = parse_combined_latency(run_dir / 'latency_sequence_summary.csv')
+        tracking = parse_combined_tracking(run_dir / 'metrics.md')
+        latency = parse_combined_latency(run_dir / 'latency_sequence_summary.csv')
+        jetson = parse_combined_jetson(run_dir / 'jetson_sequence_summary.csv')
 
         records.append(
             {
                 'threshold_delta_HOTA': tau,
                 'radarmotr_usage_pct': round(radarmotr_pct, 1),
-                'HOTA': round(hota, 2),
-                'mean_latency_ms': round(latency_ms, 2),
+                **tracking,
+                **latency,
+                **jetson,
             }
         )
 
     return pd.DataFrame(records)
+
 
 def plot_oracle_curve(curve_df: pd.DataFrame, output_png: Path) -> None:
     fig, ax = plt.subplots(figsize=(8.5, 5.2), dpi=150)

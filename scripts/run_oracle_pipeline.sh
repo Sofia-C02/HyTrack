@@ -4,16 +4,18 @@ set -euo pipefail
 WINDOW_SIZE=""
 SPLIT="val"
 RUNS=1
+JETSON=false
 SKIP_BASELINES=false
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") -w <window_size> [-s <split>] [-r <runs>] [--skip-baselines]
+Usage: $(basename "$0") -w <window_size> [-s <split>] [-r <runs>] [--jetson] [--skip-baselines]
 
 Options:
   -w, --window-size      Fixed window length in frames (required, e.g., 20)
   -s, --split            Dataset split to evaluate (default: val)
   -r, --runs             Number of timed latency runs to median-aggregate (default: 1)
+      --jetson           Enable Jetson power and memory monitoring (passes 'jetson' config to eval.py)
       --skip-baselines   Skip Step 1 if kf_baseline and radarmotr_baseline already exist
   -h, --help             Show this help message
 EOF
@@ -34,6 +36,10 @@ while [[ $# -gt 0 ]]; do
       RUNS="$2"
       shift 2
       ;;
+    --jetson)
+      JETSON=true
+      shift
+      ;;
     --skip-baselines)
       SKIP_BASELINES=true
       shift
@@ -53,7 +59,7 @@ if [[ -z "$WINDOW_SIZE" ]]; then
   usage
 fi
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RADARMOTR_DIR="${REPO_ROOT}/RadarMOTR"
 
 DATASET_NAME="rdtrack-${SPLIT}"
@@ -72,18 +78,97 @@ RADARMOTR_OUT="${SPLIT}_${RADARMOTR_WIN}"
 DELTAS_OUT="${SPLIT}_w${WINDOW_SIZE}_deltas"
 ORACLE_OUT="${SPLIT}_w${WINDOW_SIZE}_oracle"
 
+HYTRACK_EVAL_CONFIGS=(hytrack resnet18 latency)
+if [[ "$JETSON" == true ]]; then
+  HYTRACK_EVAL_CONFIGS+=(jetson)
+fi
+
 echo "============================================================"
-echo "Running HyTrack Oracle Pipeline (split=${SPLIT}, w=${WINDOW_SIZE}, runs=${RUNS})"
+echo "Running HyTrack Oracle Pipeline (split=${SPLIT}, w=${WINDOW_SIZE}, runs=${RUNS}, jetson=${JETSON})"
 echo "============================================================"
 
-# Step 1: Generate full-sequence baseline predictions
+# Step 1: Generate full-sequence baseline predictions & benchmark metrics
 cd "${RADARMOTR_DIR}"
 if [[ "$SKIP_BASELINES" == true ]]; then
   echo "[1/6] Skipping baseline prediction generation..."
 else
-  echo "[1/6] Generating full-sequence baseline predictions..."
-  python eval.py with kf split="${SPLIT}" window_size=1 tracker_dirname=kf_baseline
-  python eval.py with radarmotr resnet18 split="${SPLIT}" window_size=1 tracker_dirname=radarmotr_baseline
+  echo "[1/6] Generating full-sequence baseline predictions (${RUNS} run(s))..."
+  KF_BASE_CONFIGS=(kf latency)
+  RM_BASE_CONFIGS=(radarmotr resnet18 latency)
+  if [[ "$JETSON" == true ]]; then
+    KF_BASE_CONFIGS+=(jetson)
+    RM_BASE_CONFIGS+=(jetson)
+  fi
+
+  run_full_baseline() {
+    local DIRNAME="$1"
+    shift
+    local CONFIGS=("$@")
+    local OUT_DIR="${TRACKER_BASE}/${DIRNAME}"
+    mkdir -p "${OUT_DIR}"
+
+    if [[ "$RUNS" -gt 1 ]]; then
+      python eval.py with "${CONFIGS[@]}" split="${SPLIT}" window_size=1 tracker_dirname="${DIRNAME}" >/dev/null
+      local LATENCY_VALUES=()
+      for ((i=1; i<=RUNS; i++)); do
+        python eval.py with "${CONFIGS[@]}" split="${SPLIT}" window_size=1 tracker_dirname="${DIRNAME}" | awk '/^\| Sequence.*HOTA/,/^\| COMBINED/' > "${OUT_DIR}/metrics.md"
+        cp "${OUT_DIR}/latency_sequence_summary.csv" "${OUT_DIR}/latency_sequence_summary_run${i}.csv"
+        LAT_VAL=$(python -c "import pandas as pd; df=pd.read_csv('${OUT_DIR}/latency_sequence_summary_run${i}.csv'); print(df[df['sequence_id']=='COMBINED'].iloc[0]['mean_latency_ms'])")
+        LATENCY_VALUES+=("${LAT_VAL}")
+        if [[ "$JETSON" == true && -f "${OUT_DIR}/jetson_sequence_summary.csv" ]]; then
+          cp "${OUT_DIR}/jetson_sequence_summary.csv" "${OUT_DIR}/jetson_sequence_summary_run${i}.csv"
+        fi
+      done
+
+      python -c "
+from pathlib import Path
+import numpy as np, pandas as pd
+
+out_dir = Path('${OUT_DIR}')
+vals = [float(x) for x in '${LATENCY_VALUES[*]}'.split()]
+df = pd.read_csv(out_dir / 'latency_sequence_summary.csv')
+df.loc[df['sequence_id']=='COMBINED', 'mean_latency_ms'] = float(np.median(vals))
+df.to_csv(out_dir / 'latency_sequence_summary.csv', index=False)
+
+if '${JETSON}' == 'true' and (out_dir / 'jetson_sequence_summary.csv').is_file():
+    run_dfs = [pd.read_csv(out_dir / f'jetson_sequence_summary_run{i}.csv') for i in range(1, ${RUNS} + 1)]
+    j_df = pd.read_csv(out_dir / 'jetson_sequence_summary.csv')
+    for col in ('mean_ram_mb', 'peak_ram_mb', 'mean_power_w', 'peak_power_w', 'energy_j', 'energy_per_frame_j'):
+        if col in j_df.columns:
+            col_vals = [float(r[r['sequence_id']=='COMBINED'].iloc[0][col]) for r in run_dfs]
+            j_df.loc[j_df['sequence_id']=='COMBINED', col] = float(np.median(col_vals))
+    j_df.to_csv(out_dir / 'jetson_sequence_summary.csv', index=False)
+"
+    else
+      python eval.py with "${CONFIGS[@]}" split="${SPLIT}" window_size=1 tracker_dirname="${DIRNAME}" | awk '/^\| Sequence.*HOTA/,/^\| COMBINED/' > "${OUT_DIR}/metrics.md"
+    fi
+  }
+
+  run_full_baseline "kf_baseline" "${KF_BASE_CONFIGS[@]}"
+  run_full_baseline "radarmotr_baseline" "${RM_BASE_CONFIGS[@]}"
+
+  cd "${REPO_ROOT}"
+  python -c "
+from pathlib import Path
+import pandas as pd
+from hytrack.selectors.oracle import parse_combined_jetson, parse_combined_latency, parse_combined_tracking
+
+tracker_base = Path('RadarMOTR/${TRACKER_BASE}')
+rows = []
+for name, dirname in [('KF', 'kf_baseline'), ('RadarMOTR', 'radarmotr_baseline')]:
+    run_dir = tracker_base / dirname
+    rows.append({
+        'tracker': name,
+        **parse_combined_tracking(run_dir / 'metrics.md'),
+        **parse_combined_latency(run_dir / 'latency_sequence_summary.csv'),
+        **parse_combined_jetson(run_dir / 'jetson_sequence_summary.csv'),
+    })
+summary = pd.DataFrame(rows)
+summary.to_csv('outputs/${SPLIT}_baselines.csv', index=False)
+print('\n=== Standalone Baselines (${SPLIT}) ===')
+print(summary.to_string(index=False))
+"
+  cd "${RADARMOTR_DIR}"
 fi
 
 # Step 2: Build windowed dataset & prediction directories
@@ -184,7 +269,7 @@ for TAU in "${THRESHOLDS[@]}"; do
   cd "${RADARMOTR_DIR}"
   if [[ "$RUNS" -gt 1 ]]; then
     # Warmup pass
-    python eval.py with hytrack resnet18 latency \
+    python eval.py with "${HYTRACK_EVAL_CONFIGS[@]}" \
       split="${SPLIT}" \
       window_size=1 \
       selector=oracle \
@@ -194,7 +279,7 @@ for TAU in "${THRESHOLDS[@]}"; do
 
     LATENCY_VALUES=()
     for ((i=1; i<=RUNS; i++)); do
-      python eval.py with hytrack resnet18 latency \
+      python eval.py with "${HYTRACK_EVAL_CONFIGS[@]}" \
         split="${SPLIT}" \
         window_size=1 \
         selector=oracle \
@@ -207,18 +292,34 @@ for TAU in "${THRESHOLDS[@]}"; do
 
       LAT_VAL=$(python -c "import pandas as pd; df=pd.read_csv('${RUN_LAT_CSV}'); print(df[df['sequence_id']=='COMBINED'].iloc[0]['mean_latency_ms'])")
       LATENCY_VALUES+=("${LAT_VAL}")
+
+      if [[ "$JETSON" == true && -f "${HYTRACK_OUT_DIR}/jetson_sequence_summary.csv" ]]; then
+        cp "${HYTRACK_OUT_DIR}/jetson_sequence_summary.csv" "${HYTRACK_OUT_DIR}/jetson_sequence_summary_run${i}.csv"
+      fi
     done
 
-    # Write median COMBINED latency across timed runs back to latency_sequence_summary.csv
+    # Write median COMBINED latency (and Jetson stats) across timed runs
     python -c "
+from pathlib import Path
 import numpy as np, pandas as pd
+
+out_dir = Path('${HYTRACK_OUT_DIR}')
 vals = [float(x) for x in '${LATENCY_VALUES[*]}'.split()]
-df = pd.read_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv')
+df = pd.read_csv(out_dir / 'latency_sequence_summary.csv')
 df.loc[df['sequence_id']=='COMBINED', 'mean_latency_ms'] = float(np.median(vals))
-df.to_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv', index=False)
+df.to_csv(out_dir / 'latency_sequence_summary.csv', index=False)
+
+if '${JETSON}' == 'true' and (out_dir / 'jetson_sequence_summary.csv').is_file():
+    run_dfs = [pd.read_csv(out_dir / f'jetson_sequence_summary_run{i}.csv') for i in range(1, ${RUNS} + 1)]
+    j_df = pd.read_csv(out_dir / 'jetson_sequence_summary.csv')
+    for col in ('mean_ram_mb', 'peak_ram_mb', 'mean_power_w', 'peak_power_w', 'energy_j', 'energy_per_frame_j'):
+        if col in j_df.columns:
+            col_vals = [float(r[r['sequence_id']=='COMBINED'].iloc[0][col]) for r in run_dfs]
+            j_df.loc[j_df['sequence_id']=='COMBINED', col] = float(np.median(col_vals))
+    j_df.to_csv(out_dir / 'jetson_sequence_summary.csv', index=False)
 "
   else
-    python eval.py with hytrack resnet18 latency \
+    python eval.py with "${HYTRACK_EVAL_CONFIGS[@]}" \
       split="${SPLIT}" \
       window_size=1 \
       selector=oracle \
@@ -262,6 +363,6 @@ echo "Done! Outputs saved to ${REPO_ROOT}/outputs/"
 echo "  - outputs/${ORACLE_OUT}_curve.csv"
 echo "  - outputs/${ORACLE_OUT}_tradeoff.png"
 if [[ -n "$ABLATION_NOTE" ]]; then
-echo "${ABLATION_NOTE}"
+  echo "${ABLATION_NOTE}"
 fi
 echo "============================================================"

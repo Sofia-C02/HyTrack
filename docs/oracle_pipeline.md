@@ -10,6 +10,9 @@ Run from `HyTrack/` to execute Steps 1–6 end-to-end:
 # Reuse existing Step 1 baselines and median-aggregate latency across 5 timed runs
 ./scripts/run_oracle_pipeline.sh -w 20 -r 5 --skip-baselines
 
+# Enable Jetson power and memory monitoring on Orin Nano
+./scripts/run_oracle_pipeline.sh -w 20 -r 3 --jetson --skip-baselines
+
 # Sweep multiple window sizes on the validation split and plot combined ablation curve
 ./scripts/run_oracle_pipeline.sh -w 5 -r 3
 for w in 10 20 30; do
@@ -20,9 +23,10 @@ done
 ./scripts/run_oracle_pipeline.sh -w <ideal_w> -s test -r 3
 ```
 
-* `-w, --window-size`: Fixed window length in frames (required).
+* `-w, --window-size`: Fixed window length in frames (required, e.g., `20`).
 * `-s, --split`: Dataset split (default: `val`).
 * `-r, --runs`: Number of timed latency runs to median-aggregate (default: `1`; runs 1 discarded warmup pass when `> 1`).
+* `--jetson`: Enable Jetson power and memory monitoring (passes `jetson` config to `eval.py` and writes `jetson_sequence_summary.csv`).
 * `--skip-baselines`: Skip Step 1 if baseline predictions already exist.
 
 > **Note on Output Naming:** When using `run_oracle_pipeline.sh`, all generated files in `HyTrack/outputs/` are automatically prefixed with `<split>_` (e.g., `val_w20_oracle_curve.csv`, `val_w20_oracle_tradeoff.png`, `train_w20_deltas.csv`, `test_w20_oracle_tradeoff.png`).
@@ -157,7 +161,7 @@ python -m hytrack.selectors.oracle labels \
 ```
 
 ### 6b. Evaluate `HyTrack` End-to-End on Full Sequences
-Run from `RadarMOTR/` (using `window_size=1` for full-sequence evaluation while `selector_window_size` sets the Oracle decision window):
+Run from `RadarMOTR/` (using `window_size=1` for full-sequence evaluation while `selector_window_size` sets the Oracle decision window; append `jetson` on Orin Nano to also record `jetson_sequence_summary.csv`):
 
 ```bash
 mkdir -p data/trackers/rdtrack-val/hytrack_w20_oracle_0
@@ -184,7 +188,7 @@ python -m hytrack.selectors.oracle aggregate \
 
 **Outputs created:**
 * **Per-Threshold Window Labels (inside `HyTrack/outputs/`):** `<split>_w{window_size}_labels_{tag}.csv`
-* **End-to-End `HyTrack` Predictions & Metrics (inside `RadarMOTR/`):** `data/trackers/rdtrack-<split>/hytrack_w{window_size}_oracle_{tag}/` (`metrics.md` and `latency_sequence_summary.csv`)
+* **End-to-End `HyTrack` Predictions & Metrics (inside `RadarMOTR/`):** `data/trackers/rdtrack-<split>/hytrack_w{window_size}_oracle_{tag}/` (`metrics.md`, `latency_sequence_summary.csv`, and optional `jetson_sequence_summary.csv`)
 * **Oracle Sweep Table (inside `HyTrack/outputs/`):** `<split>_w{window_size}_oracle_curve.csv`
 * **Accuracy–Latency Tradeoff Plot (inside `HyTrack/outputs/`):** `<split>_w{window_size}_oracle_tradeoff.png`
 
@@ -199,6 +203,3 @@ python -m hytrack.tools.plot_window_ablation \
   -s val \
   -n val_window_ablation
 ```
-
-**Outputs created (inside `HyTrack/outputs/`):**
-* **Combined Window Ablation Plot:** `<split>_window_ablation.png`

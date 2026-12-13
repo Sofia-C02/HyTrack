@@ -7,11 +7,12 @@ RUNS=1
 MODEL_PATH=""
 MODEL_TAG="lr_clf"
 SINGLE_THRESHOLD=""
+JETSON=false
 SKIP_EXISTING=false
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") -w <window_size> [-m <model_path>] [-t <model_tag>] [-T <threshold>] [-s <split>] [-r <runs>] [--skip-existing]
+Usage: $(basename "$0") -w <window_size> [-m <model_path>] [-t <model_tag>] [-T <threshold>] [-s <split>] [-r <runs>] [--jetson] [--skip-existing]
 
 Options:
   -w, --window-size    Fixed window length in frames (required, e.g., 20)
@@ -20,6 +21,7 @@ Options:
   -T, --threshold      Single probability threshold to evaluate instead of sweeping [0.40, 0.60]
   -s, --split          Dataset split to evaluate (default: val)
   -r, --runs           Number of timed latency runs to median-aggregate (default: 1)
+      --jetson         Enable Jetson power and memory monitoring (passes 'jetson' config to eval.py)
       --skip-existing  Skip threshold runs that already have metrics.md and latency_sequence_summary.csv
   -h, --help           Show this help message
 EOF
@@ -51,6 +53,10 @@ while [[ $# -gt 0 ]]; do
     -r|--runs)
       RUNS="$2"
       shift 2
+      ;;
+    --jetson)
+      JETSON=true
+      shift
       ;;
     --skip-existing)
       SKIP_EXISTING=true
@@ -104,8 +110,13 @@ else
   USE_OOF="False"
 fi
 
+EVAL_CONFIGS=(hytrack resnet18 latency)
+if [[ "$JETSON" == true ]]; then
+  EVAL_CONFIGS+=(jetson)
+fi
+
 echo "============================================================"
-echo "Running HyTrack Learned Selector (split=${SPLIT}, w=${WINDOW_SIZE}, model=${MODEL_TAG}, runs=${RUNS})"
+echo "Running HyTrack Learned Selector (split=${SPLIT}, w=${WINDOW_SIZE}, model=${MODEL_TAG}, runs=${RUNS}, jetson=${JETSON})"
 echo "Artifact: ${MODEL_PATH}"
 echo "============================================================"
 
@@ -117,8 +128,10 @@ for THRESH in "${THRESHOLDS[@]}"; do
   HYTRACK_OUT_DIR="${TRACKER_BASE}/${HYTRACK_DIRNAME}"
 
   if [[ "$SKIP_EXISTING" == true && -f "${HYTRACK_OUT_DIR}/metrics.md" && -f "${HYTRACK_OUT_DIR}/latency_sequence_summary.csv" ]]; then
-    echo "  -> Skipping existing run: ${HYTRACK_DIRNAME}"
-    continue
+    if [[ "$JETSON" == false || -f "${HYTRACK_OUT_DIR}/jetson_sequence_summary.csv" ]]; then
+      echo "  -> Skipping existing run: ${HYTRACK_DIRNAME}"
+      continue
+    fi
   fi
 
   echo "  -> Threshold=${THRESH} (tag=${TAG})..."
@@ -126,7 +139,7 @@ for THRESH in "${THRESHOLDS[@]}"; do
 
   if [[ "$RUNS" -gt 1 ]]; then
     # Warmup pass (discarded)
-    python eval.py with hytrack resnet18 latency \
+    python eval.py with "${EVAL_CONFIGS[@]}" \
       split="${SPLIT}" \
       window_size=1 \
       selector=learned \
@@ -138,7 +151,7 @@ for THRESH in "${THRESHOLDS[@]}"; do
 
     LATENCY_VALUES=()
     for ((i=1; i<=RUNS; i++)); do
-      python eval.py with hytrack resnet18 latency \
+      python eval.py with "${EVAL_CONFIGS[@]}" \
         split="${SPLIT}" \
         window_size=1 \
         selector=learned \
@@ -153,18 +166,34 @@ for THRESH in "${THRESHOLDS[@]}"; do
 
       LAT_VAL=$(python -c "import pandas as pd; df=pd.read_csv('${RUN_LAT_CSV}'); print(df[df['sequence_id']=='COMBINED'].iloc[0]['mean_latency_ms'])")
       LATENCY_VALUES+=("${LAT_VAL}")
+
+      if [[ "$JETSON" == true && -f "${HYTRACK_OUT_DIR}/jetson_sequence_summary.csv" ]]; then
+        cp "${HYTRACK_OUT_DIR}/jetson_sequence_summary.csv" "${HYTRACK_OUT_DIR}/jetson_sequence_summary_run${i}.csv"
+      fi
     done
 
-    # Write median COMBINED latency across timed runs back to latency_sequence_summary.csv
+    # Write median COMBINED latency (and Jetson stats) across timed runs
     python -c "
+from pathlib import Path
 import numpy as np, pandas as pd
+
+out_dir = Path('${HYTRACK_OUT_DIR}')
 vals = [float(x) for x in '${LATENCY_VALUES[*]}'.split()]
-df = pd.read_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv')
+df = pd.read_csv(out_dir / 'latency_sequence_summary.csv')
 df.loc[df['sequence_id']=='COMBINED', 'mean_latency_ms'] = float(np.median(vals))
-df.to_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv', index=False)
+df.to_csv(out_dir / 'latency_sequence_summary.csv', index=False)
+
+if '${JETSON}' == 'true' and (out_dir / 'jetson_sequence_summary.csv').is_file():
+    run_dfs = [pd.read_csv(out_dir / f'jetson_sequence_summary_run{i}.csv') for i in range(1, ${RUNS} + 1)]
+    j_df = pd.read_csv(out_dir / 'jetson_sequence_summary.csv')
+    for col in ('mean_ram_mb', 'peak_ram_mb', 'mean_power_w', 'peak_power_w', 'energy_j', 'energy_per_frame_j'):
+        if col in j_df.columns:
+            col_vals = [float(r[r['sequence_id']=='COMBINED'].iloc[0][col]) for r in run_dfs]
+            j_df.loc[j_df['sequence_id']=='COMBINED', col] = float(np.median(col_vals))
+    j_df.to_csv(out_dir / 'jetson_sequence_summary.csv', index=False)
 "
   else
-    python eval.py with hytrack resnet18 latency \
+    python eval.py with "${EVAL_CONFIGS[@]}" \
       split="${SPLIT}" \
       window_size=1 \
       selector=learned \
@@ -176,7 +205,7 @@ df.to_csv('${HYTRACK_OUT_DIR}/latency_sequence_summary.csv', index=False)
   fi
 done
 
-# Aggregate metrics and latency across evaluated threshold(s)
+# Aggregate metrics, latency, and optional Jetson stats across evaluated threshold(s)
 cd "${REPO_ROOT}"
 python -c "
 from pathlib import Path
@@ -200,14 +229,24 @@ for thresh_str in thresh_strs:
     l_df = pd.read_csv(run_dir / 'latency_sequence_summary.csv')
     comb_l = l_df[l_df['sequence_id'] == 'COMBINED'].iloc[0]
 
-    rows.append({
+    row = {
         'threshold': float(thresh_str),
         'HOTA': round(float(comb_m['HOTA']), 2),
         'DetA': round(float(comb_m['DetA']), 2),
         'AssA': round(float(comb_m['AssA']), 2),
         'mean_latency_ms': round(float(comb_l['mean_latency_ms']), 2),
         'p95_latency_ms': round(float(comb_l['p95_latency_ms']), 2),
-    })
+    }
+
+    jetson_csv = run_dir / 'jetson_sequence_summary.csv'
+    if jetson_csv.is_file():
+        j_df = pd.read_csv(jetson_csv)
+        comb_j = j_df[j_df['sequence_id'] == 'COMBINED'].iloc[0]
+        row['mean_power_w'] = round(float(comb_j['mean_power_w']), 3)
+        row['peak_ram_mb'] = round(float(comb_j['peak_ram_mb']), 2)
+        row['energy_per_frame_j'] = round(float(comb_j['energy_per_frame_j']), 4)
+
+    rows.append(row)
 
 summary = pd.DataFrame(rows)
 summary_csv = Path('${SUMMARY_CSV}')
