@@ -1,18 +1,19 @@
 import csv
+from collections.abc import Callable
 from pathlib import Path
 from statistics import mean
 import threading
 import time
-from typing import Callable, TypeVar
+from typing import TypeVar
 
 T = TypeVar('T')
 
 
-# https://github.com
+# https://github.com/rbonghi/jetson_stats/blob/master/jtop/jtop.py
 class JetsonMonitor:
-    """Collect system-wide memory and power consumption measurements."""
+    '''Collect and summarize Jetson power and memory measurements.'''
 
-    def __init__(self, interval: float = 1.0):
+    def __init__(self, interval: float = 0.5):
         self.interval = interval
         self.samples: list[dict] = []
         self.thread = None
@@ -134,7 +135,7 @@ class JetsonMonitor:
 
 
 class SequenceJetsonMonitor(JetsonMonitor):
-    """Collect Jetson power and memory measurements grouped by sequence."""
+    '''Collect Jetson power and memory measurements grouped by sequence.'''
 
     def __init__(self, interval: float = 0.5):
         super().__init__(interval=interval)
@@ -150,8 +151,6 @@ class SequenceJetsonMonitor(JetsonMonitor):
         }
 
     def record_sequence(self, n_frames: int) -> None:
-        if self.sequence_id is None:
-            raise ValueError('set_sequence must be called before record_sequence.')
         self.records[self.sequence_id] = {
             'samples': list(self.samples),
             'n_frames': n_frames,
@@ -160,51 +159,59 @@ class SequenceJetsonMonitor(JetsonMonitor):
 
     def sequence_summary(self) -> dict[str, dict]:
         summaries = {}
-        for sequence_id, record in self.records.items():
-            if not record['samples']:
+        for sequence_id, frames in self.records.items():
+            samples = frames['samples']
+            if not samples:
                 continue
+
             summaries[sequence_id] = self._summarize(
-                record['samples'],
-                record['n_frames'],
-                record['energy_j'],
+                samples,
+                frames['n_frames'],
+                frames['energy_j'],
             )
+
         return summaries
 
     def combined_summary(self) -> dict:
-        all_samples = [
-            sample
-            for record in self.records.values()
-            for sample in record['samples']
-        ]
+        # All samples across all sequences
+        all_samples = []
+        total_frames = 0
+        total_energy = 0.0
+
+        for sequence_data in self.records.values():
+            all_samples.extend(sequence_data['samples'])
+            total_frames += sequence_data['n_frames']
+            total_energy += sequence_data['energy_j']
+
         if not all_samples:
             raise ValueError('No Jetson measurements available.')
 
-        total_frames = sum(record['n_frames'] for record in self.records.values())
-        total_energy = sum(record['energy_j'] for record in self.records.values())
         return self._summarize(all_samples, total_frames, total_energy)
 
     @staticmethod
-    def _flatten_row(sequence_id: str, summary: dict) -> dict:
-        row = {
-            'sequence_id': sequence_id,
-            **{k: v for k, v in summary.items() if k != 'rails'},
-        }
+    def _flatten_summary(summary: dict) -> dict:
+        row = {k: v for k, v in summary.items() if k != 'rails'}
         for rail_name, rail_stats in summary['rails'].items():
             row[f'{rail_name}_mean_power_w'] = rail_stats['mean_power_w']
         return row
 
     def save_sequence_summary_csv(self, filepath: str) -> None:
-        """Save per-sequence and combined Jetson summaries to CSV."""
-        seq_summaries = self.sequence_summary()
-        if not seq_summaries:
-            return
-
+        '''Save per-sequence and combined Jetson summaries to CSV.'''
+        # Per sequence results
         rows = [
-            self._flatten_row(sequence_id, summary)
-            for sequence_id, summary in seq_summaries.items()
+            {
+                'sequence_id': sequence_id,
+                **self._flatten_summary(summary),
+            }
+            for sequence_id, summary in self.sequence_summary().items()
         ]
-        rows.append(self._flatten_row('COMBINED', self.combined_summary()))
-
+        # Combined results
+        rows.append(
+            {
+                'sequence_id': 'COMBINED',
+                **self._flatten_summary(self.combined_summary()),
+            }
+        )
         with Path(filepath).open('w', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             writer.writeheader()

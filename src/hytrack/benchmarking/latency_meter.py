@@ -13,7 +13,7 @@ T = TypeVar('T')
 
 
 class LatencyMeter:
-    """Collect and summarize latency measurements."""
+    '''Collect and summarize latency measurements.'''
 
     def __init__(self):
         self.latencies_ms: list[float] = []
@@ -56,7 +56,7 @@ class LatencyMeter:
 
 
 class SequenceLatencyMeter(LatencyMeter):
-    """Collect per-frame latency measurements grouped by sequence."""
+    '''Collect per-frame latency measurements grouped by sequence.'''
 
     def __init__(self, window_size=1):
         if not isinstance(window_size, int) or window_size < 1:
@@ -91,7 +91,7 @@ class SequenceLatencyMeter(LatencyMeter):
         return summaries
 
     def save_sequence_summary_csv(self, filepath: str) -> None:
-        """Save per-sequence and combined latency summaries to CSV."""
+        '''Save per-sequence and combined latency summaries to CSV.'''
         # Per sequence results
         rows = [
             {
@@ -153,7 +153,7 @@ class SequenceLatencyMeter(LatencyMeter):
         return output
 
     def save_window_summary_json(self, filepath: str) -> None:
-        """Save latency measurements grouped by sequence and window."""
+        '''Save latency measurements grouped by sequence and window.'''
         output = self.window_summary()
 
         with Path(filepath).open('w') as f:
