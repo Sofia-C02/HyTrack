@@ -1,0 +1,1 @@
+jetson-stats==7.2.2

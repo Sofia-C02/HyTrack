@@ -1,0 +1,173 @@
+
+# syntax=docker/dockerfile:1
+
+FROM nvidia/cuda:11.8.0-devel-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    CUDA_HOME=/usr/local/cuda \
+    TORCH_CUDA_ARCH_LIST=7.5 \
+    MAX_JOBS=2 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/workspace/HyTrack:/workspace/HyTrack/RadarMOTR:/workspace/HyTrack/RadarMOTR/TrackEval \
+    CC=/usr/bin/gcc-10 \
+    CXX=/usr/bin/g++-10
+
+# 1. System dependencies and Python 3.11
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    software-properties-common \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+    python3.11 \
+    python3.11-dev \
+    python3.11-venv \
+    build-essential \
+    gcc-10 \
+    g++-10 \
+    git \
+    ninja-build \
+    libglib2.0-0 \
+    libgl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python3.11 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
+# Pin setuptools for PyTorch 2.1.2 extension compatibility.
+RUN python --version \
+    && python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir setuptools==80.9.0 wheel
+
+# 2. PyTorch and CUDA
+RUN python -m pip install --no-cache-dir \
+    torch==2.1.2+cu118 \
+    torchvision==0.16.2+cu118 \
+    --index-url https://download.pytorch.org/whl/cu118
+
+# Verify PyTorch build environment before installing other dependencies.
+RUN python - <<'PY'
+import torch
+import torchvision
+import setuptools
+import pkg_resources
+
+print("Torch:", torch.__version__)
+print("Torchvision:", torchvision.__version__)
+print("CUDA:", torch.version.cuda)
+print("Setuptools:", setuptools.__version__)
+
+assert torch.__version__ == "2.1.2+cu118"
+assert torchvision.__version__ == "0.16.2+cu118"
+assert torch.version.cuda == "11.8"
+assert setuptools.__version__ == "80.9.0"
+
+print("PyTorch build environment verified.")
+PY
+
+# 3. Python dependencies
+WORKDIR /workspace/HyTrack
+
+COPY docker/requirements-common.txt \
+     docker/requirements-training.txt \
+     docker/requirements-paper.txt \
+     docker/requirements-dev.txt \
+     docker/
+
+RUN python -m pip install --no-cache-dir \
+    -r docker/requirements-common.txt \
+    -r docker/requirements-training.txt \
+    -r docker/requirements-paper.txt \
+    -r docker/requirements-dev.txt
+
+# Restore the setuptools version expected by PyTorch's extension tooling.
+RUN python -m pip install --no-cache-dir --force-reinstall \
+    setuptools==80.9.0
+
+# 4. RadarMOTR and custom CUDA operator
+COPY RadarMOTR /workspace/HyTrack/RadarMOTR
+WORKDIR /workspace/HyTrack/RadarMOTR
+
+RUN python - <<'PY'
+from pathlib import Path
+
+path = Path("models/ops/setup.py")
+source = path.read_text()
+
+old = "if torch.cuda.is_available() and CUDA_HOME is not None:"
+new = "if CUDA_HOME is not None:"
+
+if source.count(old) != 1:
+    raise RuntimeError(
+        "Expected CUDA build condition was not found exactly once."
+    )
+
+path.write_text(source.replace(old, new, 1))
+PY
+
+RUN cd models/ops && bash make.sh
+
+# 5. HyTrack source
+# Do not overwrite RadarMOTR or its compiled extension.
+WORKDIR /workspace/HyTrack
+
+COPY pyproject.toml ./
+COPY src/ src/
+COPY configs/ configs/
+
+# Install HyTrack without reinstalling its already-installed dependencies.
+RUN python -m pip install --no-cache-dir --no-deps -e .
+
+# 6. Verify dependencies and imports
+RUN python - <<'PY'
+import torch
+import torchvision
+import numpy
+import scipy
+import pandas
+import cv2
+import sklearn
+import lightgbm
+import xgboost
+import shap
+import scienceplots
+import pycocotools
+import filterpy
+import sacred
+import skimage
+import matplotlib
+import seaborn
+import yaml
+import PIL
+import packaging
+import joblib
+import tqdm
+import tabulate
+import pkg_resources
+
+import pytest
+import ruff
+import ipykernel
+import jupyterlab
+
+import TrackEval.trackeval
+import MultiScaleDeformableAttention
+import hytrack
+
+print("PyTorch:", torch.__version__)
+print("Torchvision:", torchvision.__version__)
+print("CUDA:", torch.version.cuda)
+print("NumPy:", numpy.__version__)
+print("SciPy:", scipy.__version__)
+print("Pandas:", pandas.__version__)
+print("Scikit-learn:", sklearn.__version__)
+print("Setuptools:", pkg_resources.get_distribution("setuptools").version)
+print("JupyterLab:", jupyterlab.__version__)
+print("CUDA available during build:", torch.cuda.is_available())
+print("All required imports successful.")
+PY
+
+WORKDIR /workspace/HyTrack
+
+CMD ["/bin/bash"]
