@@ -1,0 +1,242 @@
+# syntax=docker/dockerfile:1
+
+FROM nvcr.io/nvidia/pytorch:26.06-py3
+
+ENV CUDA_HOME=/usr/local/cuda \
+    TORCH_CUDA_ARCH_LIST=8.7 \
+    MAX_JOBS=2 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/workspace/HyTrack:/workspace/HyTrack/RadarMOTR:/workspace/HyTrack/RadarMOTR/TrackEval
+
+# 1. Snapshot NVIDIA's core packages
+RUN python - <<'PY'
+from importlib.metadata import version
+from pathlib import Path
+
+packages = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "pillow",
+    "torch",
+    "torchvision",
+]
+
+lines = [f"{name}=={version(name)}" for name in packages]
+Path("/tmp/before.txt").write_text("\n".join(lines) + "\n")
+
+print("\n".join(lines))
+PY
+
+# 2. Copy dependency files
+WORKDIR /workspace/HyTrack
+
+COPY docker/requirements-common.txt \
+     docker/requirements-training.txt \
+     docker/requirements-paper.txt \
+     docker/requirements-dev.txt \
+     docker/requirements-jetson.txt \
+     docker/
+
+# Generate Jetson-specific common requirements and NVIDIA constraints.
+RUN python - <<'PY'
+from pathlib import Path
+
+preserved = {
+    "numpy",
+    "scipy",
+    "pandas",
+    "pillow",
+    "opencv-python-headless",
+    "matplotlib",
+    "pycocotools",
+}
+
+filtered = []
+
+for line in Path("docker/requirements-common.txt").read_text().splitlines():
+    stripped = line.strip()
+
+    if not stripped or stripped.startswith("#"):
+        filtered.append(line)
+        continue
+
+    package = stripped.split("==")[0].split(">=")[0].split("[")[0]
+    normalized = package.lower().replace("_", "-")
+
+    if normalized not in preserved:
+        filtered.append(line)
+
+Path("/tmp/requirements-common-jetson.txt").write_text(
+    "\n".join(filtered) + "\n"
+)
+
+Path("/tmp/nvidia-constraints.txt").write_text(
+    Path("/tmp/before.txt").read_text()
+)
+PY
+
+# Install shared dependencies, excluding packages with Jetson-specific versions.
+RUN python -m pip install --no-cache-dir \
+    -c /tmp/nvidia-constraints.txt \
+    -r /tmp/requirements-common-jetson.txt \
+    -r docker/requirements-training.txt \
+    -r docker/requirements-paper.txt \
+    -r docker/requirements-dev.txt \
+    opencv-python-headless==4.10.0.84 \
+    matplotlib==3.9.4
+
+# Install Cython before building pycocotools against NVIDIA's NumPy.
+RUN python -m pip install --no-cache-dir \
+    -c /tmp/nvidia-constraints.txt \
+    "Cython>=3.0.2"
+
+# Build pycocotools without build isolation so it uses the
+# NumPy headers installed in NVIDIA's environment.
+RUN python -m pip install --no-cache-dir \
+    --no-build-isolation \
+    -c /tmp/nvidia-constraints.txt \
+    -r docker/requirements-jetson.txt
+
+# Restore setuptools version expected by PyTorch extension tooling.
+RUN python -m pip install --no-cache-dir --force-reinstall \
+    setuptools==80.9.0
+
+# Verify build environment.
+RUN python - <<'PY'
+import sys
+import torch
+import torchvision
+import setuptools
+
+print("Python:", sys.version)
+print("PyTorch:", torch.__version__)
+print("Torchvision:", torchvision.__version__)
+print("CUDA:", torch.version.cuda)
+print("Setuptools:", setuptools.__version__)
+
+assert sys.version_info[:2] == (3, 12)
+assert setuptools.__version__ == "80.9.0"
+assert torch.version.cuda is not None
+assert torch.version.cuda.startswith("13.3")
+
+print("Build environment verified.")
+PY
+
+# 3. RadarMOTR and custom CUDA operator
+COPY RadarMOTR /workspace/HyTrack/RadarMOTR
+WORKDIR /workspace/HyTrack/RadarMOTR
+
+# Ensure the CUDA extension builds even when CUDA is unavailable
+# during the Docker build.
+RUN python - <<'PY'
+from pathlib import Path
+
+path = Path("models/ops/setup.py")
+source = path.read_text()
+
+old = "if torch.cuda.is_available() and CUDA_HOME is not None:"
+new = "if CUDA_HOME is not None:"
+
+if source.count(old) != 1:
+    raise RuntimeError(
+        "Expected CUDA build condition was not found exactly once."
+    )
+
+path.write_text(source.replace(old, new, 1))
+PY
+
+RUN cd models/ops && bash make.sh
+
+# 4. HyTrack source
+WORKDIR /workspace/HyTrack
+
+COPY pyproject.toml ./
+COPY src/ src/
+COPY configs/ configs/
+
+RUN python -m pip install --no-cache-dir --no-deps -e .
+
+# 5. Verify NVIDIA's core packages remain unchanged.
+RUN python - <<'PY'
+from importlib.metadata import version
+from pathlib import Path
+
+packages = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "pillow",
+    "torch",
+    "torchvision",
+]
+
+after = "\n".join(
+    f"{name}=={version(name)}" for name in packages
+) + "\n"
+
+before = Path("/tmp/before.txt").read_text()
+
+if before != after:
+    print("Before:\n", before)
+    print("After:\n", after)
+    raise RuntimeError("NVIDIA core package versions changed.")
+
+print("NVIDIA core package versions preserved.")
+print(after)
+PY
+
+# 6. Verify dependencies and imports.
+RUN python - <<'PY'
+import torch
+import torchvision
+import numpy
+import scipy
+import pandas
+import cv2
+import sklearn
+import lightgbm
+import xgboost
+import shap
+import scienceplots
+import pycocotools
+import pycocotools.mask
+import filterpy
+import sacred
+import skimage
+import matplotlib
+import seaborn
+import yaml
+import PIL
+import packaging
+import joblib
+import tqdm
+import tabulate
+import pkg_resources
+
+import pytest
+import ruff
+import ipykernel
+import jupyterlab
+
+import TrackEval.trackeval
+import MultiScaleDeformableAttention
+import hytrack
+from jtop import jtop
+
+print("PyTorch:", torch.__version__)
+print("Torchvision:", torchvision.__version__)
+print("CUDA:", torch.version.cuda)
+print("NumPy:", numpy.__version__)
+print("SciPy:", scipy.__version__)
+print("Pandas:", pandas.__version__)
+print("Scikit-learn:", sklearn.__version__)
+print("JupyterLab:", jupyterlab.__version__)
+print("All required imports successful.")
+PY
+
+WORKDIR /workspace/HyTrack
+
+CMD ["/bin/bash"]
+
