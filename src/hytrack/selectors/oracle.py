@@ -1,9 +1,11 @@
 import argparse
+from contextlib import nullcontext
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import scienceplots  # noqa: F401
 
 from hytrack.config import OUTPUTS_DIR
 from hytrack.tools.merge_metrics import md_to_csv
@@ -160,99 +162,143 @@ def aggregate_oracle_results(
     return pd.DataFrame(records)
 
 
-def plot_oracle_curve(curve_df: pd.DataFrame, output_png: Path) -> None:
-    fig, ax = plt.subplots(figsize=(8.5, 5.2), dpi=150)
+def plot_oracle_curve(
+    curve_df: pd.DataFrame,
+    output_png: Path,
+    ieee: bool = False,
+) -> None:
+    ctx = plt.style.context(['science', 'ieee', 'no-latex']) if ieee else nullcontext()
+    figsize = (3.5, 2.5) if ieee else (8.5, 5.2)
+    dpi = 300 if ieee else 150
 
-    pareto_df = curve_df[curve_df['threshold_delta_HOTA'] >= 0.0]
-    dominated_df = curve_df[curve_df['threshold_delta_HOTA'] <= 0.0]
+    with ctx:
+        fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
 
-    ax.plot(
-        pareto_df['mean_latency_ms'],
-        pareto_df['HOTA'],
-        marker='o',
-        linewidth=2,
-        color='#0072B2',
-        label='End-to-End HyTrack Oracle Frontier (τ ≥ 0)',
-    )
-    ax.plot(
-        dominated_df['mean_latency_ms'],
-        dominated_df['HOTA'],
-        marker='o',
-        linestyle='--',
-        linewidth=1.5,
-        color='#0072B2',
-        alpha=0.65,
-        label='Suboptimal Region (τ < 0)',
-    )
+        pareto_df = curve_df[curve_df['threshold_delta_HOTA'] >= 0.0]
+        dominated_df = curve_df[curve_df['threshold_delta_HOTA'] <= 0.0]
 
-    kf_only = curve_df.iloc[-1]
-    radarmotr_only = curve_df.iloc[0]
+        ax.plot(
+            pareto_df['mean_latency_ms'],
+            pareto_df['HOTA'],
+            marker='o',
+            markersize=3.8 if ieee else 6.0,
+            linewidth=1.3 if ieee else 2.0,
+            color='#0072B2',
+            label=(
+                'Oracle Frontier (τ ≥ 0)'
+                if ieee
+                else 'End-to-End HyTrack Oracle Frontier (τ ≥ 0)'
+            ),
+        )
+        ax.plot(
+            dominated_df['mean_latency_ms'],
+            dominated_df['HOTA'],
+            marker='o',
+            markersize=3.0 if ieee else 5.0,
+            linestyle='--',
+            linewidth=0.9 if ieee else 1.5,
+            color='#0072B2',
+            alpha=0.65,
+            label='Suboptimal (τ < 0)' if ieee else 'Suboptimal Region (τ < 0)',
+        )
 
-    kf_label = (
-        f'Oracle τ=+∞ / KF ({kf_only["HOTA"]:.1f} HOTA, '
-        f'{kf_only["mean_latency_ms"]:.1f} ms)'
-    )
-    radarmotr_label = (
-        f'Oracle τ=-∞ / RadarMOTR ({radarmotr_only["HOTA"]:.1f} HOTA, '
-        f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
-    )
+        kf_only = curve_df.iloc[-1]
+        radarmotr_only = curve_df.iloc[0]
 
-    ax.scatter(
-        [kf_only['mean_latency_ms']],
-        [kf_only['HOTA']],
-        color='#009E73',
-        marker='v',
-        s=95,
-        edgecolor='black',
-        linewidth=0.65,
-        zorder=5,
-        label=kf_label,
-    )
-    ax.scatter(
-        [radarmotr_only['mean_latency_ms']],
-        [radarmotr_only['HOTA']],
-        color='#D55E00',
-        marker='X',
-        s=95,
-        edgecolor='black',
-        linewidth=0.65,
-        zorder=5,
-        label=radarmotr_label,
-    )
-
-    label_offsets = {
-        0.0: (10, 0),
-        2.0: (-38, 14),
-        5.0: (-105, 5),
-        10.0: (8, -10),
-        20.0: (8, -10),
-    }
-    for _, row in curve_df.iterrows():
-        tau = row['threshold_delta_HOTA']
-        if tau in label_offsets:
-            ax.annotate(
-                f'τ={tau:g} ({row["radarmotr_usage_pct"]:.0f}% RadarMOTR)',
-                (row['mean_latency_ms'], row['HOTA']),
-                textcoords='offset points',
-                xytext=label_offsets[tau],
-                fontsize=8.5,
+        if ieee:
+            kf_label = (
+                f'KF Only ({kf_only["HOTA"]:.1f}%, {kf_only["mean_latency_ms"]:.1f} ms)'
+            )
+            radarmotr_label = (
+                f'RadarMOTR ({radarmotr_only["HOTA"]:.1f}%, '
+                f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
+            )
+        else:
+            kf_label = (
+                f'Oracle τ=+∞ / KF ({kf_only["HOTA"]:.1f} HOTA, '
+                f'{kf_only["mean_latency_ms"]:.1f} ms)'
+            )
+            radarmotr_label = (
+                f'Oracle τ=-∞ / RadarMOTR ({radarmotr_only["HOTA"]:.1f} HOTA, '
+                f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
             )
 
-    max_lat = curve_df['mean_latency_ms'].max()
-    min_hota = curve_df['HOTA'].min()
-    max_hota = curve_df['HOTA'].max()
+        ax.scatter(
+            [kf_only['mean_latency_ms']],
+            [kf_only['HOTA']],
+            color='#009E73',
+            marker='v',
+            s=40 if ieee else 95,
+            edgecolor='black',
+            linewidth=0.4 if ieee else 0.65,
+            zorder=5,
+            label=kf_label,
+        )
+        ax.scatter(
+            [radarmotr_only['mean_latency_ms']],
+            [radarmotr_only['HOTA']],
+            color='#D55E00',
+            marker='X',
+            s=40 if ieee else 95,
+            edgecolor='black',
+            linewidth=0.4 if ieee else 0.65,
+            zorder=5,
+            label=radarmotr_label,
+        )
 
-    ax.set_xlim(0, max_lat * 1.1)
-    ax.set_ylim(min_hota - 1.5, max_hota + 1.5)
-    ax.set_title('End-to-End HyTrack Oracle Accuracy vs. Latency Tradeoff', fontsize=12)
-    ax.set_xlabel('Mean Latency (ms / frame)', fontsize=10)
-    ax.set_ylabel('Sequence HOTA (%)', fontsize=10)
-    ax.grid(True, linestyle='--', alpha=0.5)
-    ax.legend(loc='lower right', fontsize=8.5)
-    output_png.parent.mkdir(parents=True, exist_ok=True)
-    fig.tight_layout()
-    fig.savefig(output_png)
-    plt.close(fig)
+        if ieee:
+            label_offsets = {
+                0.0: (4, -2),
+                2.0: (-22, 6),
+                5.0: (-36, 4),
+                10.0: (4, -6),
+            }
+        else:
+            label_offsets = {
+                0.0: (10, 0),
+                2.0: (-38, 14),
+                5.0: (-105, 5),
+                10.0: (8, -10),
+                20.0: (8, -10),
+            }
+        for _, row in curve_df.iterrows():
+            tau = row['threshold_delta_HOTA']
+            if tau in label_offsets:
+                text = (
+                    f'τ={tau:g}'
+                    if ieee
+                    else f'τ={tau:g} ({row["radarmotr_usage_pct"]:.0f}% RadarMOTR)'
+                )
+                ax.annotate(
+                    text,
+                    (row['mean_latency_ms'], row['HOTA']),
+                    textcoords='offset points',
+                    xytext=label_offsets[tau],
+                    fontsize=6.5 if ieee else 8.5,
+                )
+
+        max_lat = curve_df['mean_latency_ms'].max()
+        min_hota = curve_df['HOTA'].min()
+        max_hota = curve_df['HOTA'].max()
+
+        ax.set_xlim(0, max_lat * 1.12)
+        ax.set_ylim(min_hota - 1.5, max_hota + 1.5)
+        if not ieee:
+            ax.set_title(
+                'End-to-End HyTrack Oracle Accuracy vs. Latency Tradeoff',
+                fontsize=12,
+            )
+        ax.set_xlabel('Mean Latency (ms / frame)', fontsize=8 if ieee else 10)
+        ax.set_ylabel('Sequence HOTA (%)', fontsize=8 if ieee else 10)
+        ax.grid(True, linestyle='--', alpha=0.35 if ieee else 0.5)
+        ax.legend(loc='lower right', fontsize=5.8 if ieee else 8.5)
+
+        output_png.parent.mkdir(parents=True, exist_ok=True)
+        fig.tight_layout()
+        fig.savefig(output_png, bbox_inches='tight')
+        if ieee:
+            fig.savefig(output_png.with_suffix('.pdf'), bbox_inches='tight')
+        plt.close(fig)
 
 
 def main() -> None:

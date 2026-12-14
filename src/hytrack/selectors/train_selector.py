@@ -1,10 +1,12 @@
 import warnings
+from contextlib import nullcontext
 from pathlib import Path
 
 import lightgbm as lgb
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import scienceplots  # noqa: F401
 import seaborn as sns
 import shap
 import xgboost as xgb
@@ -471,199 +473,222 @@ def plot_learned_tradeoff(
     window_size: int = 20,
     output_png: Path | None = None,
     show: bool = True,
+    ieee: bool = False,
 ) -> None:
     learned_df = pd.read_csv(learned_csv)
     oracle_df = pd.read_csv(oracle_csv)
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.2), dpi=150)
+    ctx = plt.style.context(['science', 'ieee', 'no-latex']) if ieee else nullcontext()
+    figsize = (3.5, 2.5) if ieee else (8.5, 5.2)
+    dpi = 300 if ieee else 150
 
-    # Plot Oracle frontier (tau >= 0) and suboptimal region (tau < 0)
-    pareto_df = oracle_df[oracle_df['threshold_delta_HOTA'] >= 0.0]
-    dominated_df = oracle_df[oracle_df['threshold_delta_HOTA'] <= 0.0]
+    with ctx:
+        fig, ax = plt.subplots(figsize=figsize, dpi=dpi)
 
-    ax.plot(
-        pareto_df['mean_latency_ms'],
-        pareto_df['HOTA'],
-        marker='o',
-        linewidth=2,
-        color='#0072B2',
-        label=f'Oracle Frontier (w={window_size}, τ ≥ 0)',
-    )
-    ax.plot(
-        dominated_df['mean_latency_ms'],
-        dominated_df['HOTA'],
-        marker='o',
-        linestyle='--',
-        linewidth=1.5,
-        color='#0072B2',
-        alpha=0.65,
-        label='Oracle Suboptimal Region (τ < 0)',
-    )
+        pareto_df = oracle_df[oracle_df['threshold_delta_HOTA'] >= 0.0]
+        dominated_df = oracle_df[oracle_df['threshold_delta_HOTA'] <= 0.0]
 
-    # Highlight the tau = 0.0 Oracle target point
-    oracle_tau0 = oracle_df[oracle_df['threshold_delta_HOTA'] == 0.0].iloc[0]
-    ax.scatter(
-        [oracle_tau0['mean_latency_ms']],
-        [oracle_tau0['HOTA']],
-        color='#0072B2',
-        marker='*',
-        s=150,
-        edgecolor='black',
-        linewidth=0.6,
-        zorder=5,
-        label=(
-            f'Oracle τ=0 Target ({oracle_tau0["HOTA"]:.1f} HOTA, '
-            f'{oracle_tau0["mean_latency_ms"]:.1f} ms)'
-        ),
-    )
-    ax.annotate(
-        f'Oracle τ=0 ({oracle_tau0["radarmotr_usage_pct"]:.0f}% RadarMOTR)',
-        (oracle_tau0['mean_latency_ms'], oracle_tau0['HOTA']),
-        textcoords='offset points',
-        xytext=(-112, 6),
-        fontsize=8.5,
-        fontweight='bold',
-        color='#005380',
-    )
-
-    if len(learned_df) == 1:
-        # Single locked-in threshold evaluation (e.g., held-out test split)
-        row = learned_df.iloc[0]
-        thresh = float(row['threshold'])
-        ax.scatter(
-            [row['mean_latency_ms']],
-            [row['HOTA']],
-            color='#E69F00',
-            marker='D',
-            s=95,
-            edgecolor='black',
-            linewidth=0.6,
-            zorder=5,
+        ax.plot(
+            pareto_df['mean_latency_ms'],
+            pareto_df['HOTA'],
+            marker='o',
+            markersize=3.6 if ieee else 6.0,
+            linewidth=1.2 if ieee else 2.0,
+            color='#0072B2',
+            alpha=0.85 if ieee else 1.0,
             label=(
-                f'Learned {model_name} (t={thresh:.2f}: {row["HOTA"]:.1f} HOTA, '
-                f'{row["mean_latency_ms"]:.1f} ms)'
+                'Oracle Frontier (τ ≥ 0)'
+                if ieee
+                else f'Oracle Frontier (w={window_size}, τ ≥ 0)'
             ),
         )
-        ax.annotate(
-            f't={thresh:.2f}',
-            (row['mean_latency_ms'], row['HOTA']),
-            textcoords='offset points',
-            xytext=(-18, -15),
-            fontsize=8.5,
-            fontweight='bold',
-            color='#B27800',
+        ax.plot(
+            dominated_df['mean_latency_ms'],
+            dominated_df['HOTA'],
+            marker='o',
+            markersize=2.8 if ieee else 5.0,
+            linestyle='--',
+            linewidth=0.9 if ieee else 1.5,
+            color='#0072B2',
+            alpha=0.5 if ieee else 0.65,
+            label=None if ieee else 'Oracle Suboptimal Region (τ < 0)',
         )
-    else:
-        # Multi-threshold sweep (e.g., validation split)
-        sorted_learned = learned_df.sort_values(
-            by=['mean_latency_ms', 'HOTA'], ascending=[True, False]
+
+        oracle_tau0 = oracle_df[oracle_df['threshold_delta_HOTA'] == 0.0].iloc[0]
+        tau0_unit = '%' if ieee else ' HOTA'
+        ax.scatter(
+            [oracle_tau0['mean_latency_ms']],
+            [oracle_tau0['HOTA']],
+            color='#0072B2',
+            marker='*',
+            s=65 if ieee else 150,
+            edgecolor='black',
+            linewidth=0.4 if ieee else 0.6,
+            zorder=5,
+            label=(
+                f'Oracle τ=0 ({oracle_tau0["HOTA"]:.1f}{tau0_unit}, '
+                f'{oracle_tau0["mean_latency_ms"]:.1f} ms)'
+            ),
         )
-        pareto_rows = []
-        best_hota = -float('inf')
-        for _, row in sorted_learned.iterrows():
-            if row['HOTA'] > best_hota:
-                pareto_rows.append(row)
-                best_hota = row['HOTA']
-        learned_pareto = pd.DataFrame(pareto_rows)
+        if not ieee:
+            ax.annotate(
+                f'Oracle τ=0 ({oracle_tau0["radarmotr_usage_pct"]:.0f}% RadarMOTR)',
+                (oracle_tau0['mean_latency_ms'], oracle_tau0['HOTA']),
+                textcoords='offset points',
+                xytext=(-112, 6),
+                fontsize=8.5,
+                fontweight='bold',
+                color='#005380',
+            )
+
+        if len(learned_df) == 1:
+            row = learned_df.iloc[0]
+            thresh = float(row['threshold'])
+            ax.scatter(
+                [row['mean_latency_ms']],
+                [row['HOTA']],
+                color='#E69F00',
+                marker='D',
+                s=45 if ieee else 95,
+                edgecolor='black',
+                linewidth=0.4 if ieee else 0.6,
+                zorder=5,
+                label=(
+                    f'Learned {model_name} (t={thresh:.2f}: '
+                    f'{row["HOTA"]:.1f}{tau0_unit}, '
+                    f'{row["mean_latency_ms"]:.1f} ms)'
+                ),
+            )
+            ax.annotate(
+                f't={thresh:.2f}',
+                (row['mean_latency_ms'], row['HOTA']),
+                textcoords='offset points',
+                xytext=(-12, -10) if ieee else (-18, -15),
+                fontsize=6.5 if ieee else 8.5,
+                fontweight='bold',
+                color='#996600' if ieee else '#B27800',
+            )
+        else:
+            sorted_learned = learned_df.sort_values(
+                by=['mean_latency_ms', 'HOTA'], ascending=[True, False]
+            )
+            pareto_rows = []
+            best_hota = -float('inf')
+            for _, row in sorted_learned.iterrows():
+                if row['HOTA'] > best_hota:
+                    pareto_rows.append(row)
+                    best_hota = row['HOTA']
+            learned_pareto = pd.DataFrame(pareto_rows)
+
+            ax.scatter(
+                learned_df['mean_latency_ms'],
+                learned_df['HOTA'],
+                color='#E69F00',
+                s=14 if ieee else 36,
+                alpha=0.65,
+                zorder=3,
+                label=None if ieee else f'Learned {model_name} Sweep (t = 0.40–0.60)',
+            )
+            ax.plot(
+                learned_pareto['mean_latency_ms'],
+                learned_pareto['HOTA'],
+                marker='o',
+                markersize=3.8 if ieee else 6.0,
+                linewidth=1.3 if ieee else 2.2,
+                color='#E69F00',
+                zorder=4,
+                label=f'Learned {model_name} Frontier',
+            )
+
+            if ieee:
+                label_offsets = {
+                    0.40: (-10, -9),
+                    0.48: (4, 3),
+                    0.58: (-24, 4),
+                    0.60: (-24, -8),
+                }
+            else:
+                label_offsets = {
+                    0.40: (-16, -14),
+                    0.48: (-18, 8),
+                    0.58: (-16, -15),
+                    0.60: (-36, -12),
+                }
+            for _, row in learned_df.iterrows():
+                thresh = round(float(row['threshold']), 2)
+                if thresh in label_offsets:
+                    ax.annotate(
+                        f't={thresh:.2f}',
+                        (row['mean_latency_ms'], row['HOTA']),
+                        textcoords='offset points',
+                        xytext=label_offsets[thresh],
+                        fontsize=6.5 if ieee else 8.5,
+                        fontweight='bold' if thresh in (0.48, 0.58) else 'normal',
+                        color='#996600' if ieee else '#B27800',
+                    )
+
+        kf_only = oracle_df.iloc[-1]
+        radarmotr_only = oracle_df.iloc[0]
 
         ax.scatter(
-            learned_df['mean_latency_ms'],
-            learned_df['HOTA'],
-            color='#E69F00',
-            s=36,
-            alpha=0.65,
-            zorder=3,
-            label=f'Learned {model_name} Sweep (t = 0.40–0.60)',
+            [kf_only['mean_latency_ms']],
+            [kf_only['HOTA']],
+            color='#009E73',
+            marker='v',
+            s=40 if ieee else 95,
+            edgecolor='black',
+            linewidth=0.4 if ieee else 0.6,
+            zorder=5,
+            label=(
+                f'KF Only ({kf_only["HOTA"]:.1f}{tau0_unit}, '
+                f'{kf_only["mean_latency_ms"]:.1f} ms)'
+            ),
         )
-        ax.plot(
-            learned_pareto['mean_latency_ms'],
-            learned_pareto['HOTA'],
-            marker='o',
-            markersize=6,
-            linewidth=2.2,
-            color='#E69F00',
-            zorder=4,
-            label=f'Learned {model_name} Frontier',
+        ax.scatter(
+            [radarmotr_only['mean_latency_ms']],
+            [radarmotr_only['HOTA']],
+            color='#D55E00',
+            marker='X',
+            s=40 if ieee else 95,
+            edgecolor='black',
+            linewidth=0.4 if ieee else 0.6,
+            zorder=5,
+            label=(
+                f'RadarMOTR ({radarmotr_only["HOTA"]:.1f}{tau0_unit}, '
+                f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
+            ),
         )
 
-        # Annotate key decision thresholds without overlapping lines
-        label_offsets = {
-            0.40: (-16, -14),
-            0.48: (-18, 8),
-            0.58: (-16, -15),
-            0.60: (-36, -12),
-        }
-        for _, row in learned_df.iterrows():
-            thresh = round(float(row['threshold']), 2)
-            if thresh in label_offsets:
-                ax.annotate(
-                    f't={thresh:.2f}',
-                    (row['mean_latency_ms'], row['HOTA']),
-                    textcoords='offset points',
-                    xytext=label_offsets[thresh],
-                    fontsize=8.5,
-                    fontweight='bold' if thresh in (0.48, 0.58) else 'normal',
-                    color='#B27800',
-                )
+        all_latencies = pd.concat(
+            [oracle_df['mean_latency_ms'], learned_df['mean_latency_ms']]
+        )
+        all_hotas = pd.concat([oracle_df['HOTA'], learned_df['HOTA']])
 
-    # Plot KF Only and RadarMOTR Only baseline markers
-    kf_only = oracle_df.iloc[-1]
-    radarmotr_only = oracle_df.iloc[0]
+        ax.set_xlim(0, all_latencies.max() * 1.12)
+        y_mid = (all_hotas.min() + all_hotas.max()) / 2.0
+        half_span = max((all_hotas.max() - all_hotas.min()) / 2.0 + 1.5, 3.0)
+        ax.set_ylim(y_mid - half_span, y_mid + half_span)
+        if not ieee:
+            ax.set_title(
+                'End-to-End HyTrack Learned Selector vs. Oracle Tradeoff '
+                f'(w={window_size})',
+                fontsize=12,
+            )
+        ax.set_xlabel('Mean Latency (ms / frame)', fontsize=8 if ieee else 10)
+        ax.set_ylabel('Sequence HOTA (%)', fontsize=8 if ieee else 10)
+        ax.grid(True, linestyle='--', alpha=0.35 if ieee else 0.5)
+        ax.legend(loc='lower right', fontsize=5.6 if ieee else 8.5)
 
-    ax.scatter(
-        [kf_only['mean_latency_ms']],
-        [kf_only['HOTA']],
-        color='#009E73',
-        marker='v',
-        s=95,
-        edgecolor='black',
-        linewidth=0.6,
-        zorder=5,
-        label=(
-            f'KF Only ({kf_only["HOTA"]:.1f} HOTA, {kf_only["mean_latency_ms"]:.1f} ms)'
-        ),
-    )
-    ax.scatter(
-        [radarmotr_only['mean_latency_ms']],
-        [radarmotr_only['HOTA']],
-        color='#D55E00',
-        marker='X',
-        s=95,
-        edgecolor='black',
-        linewidth=0.6,
-        zorder=5,
-        label=(
-            f'RadarMOTR Only ({radarmotr_only["HOTA"]:.1f} HOTA, '
-            f'{radarmotr_only["mean_latency_ms"]:.1f} ms)'
-        ),
-    )
-
-    all_latencies = pd.concat(
-        [oracle_df['mean_latency_ms'], learned_df['mean_latency_ms']]
-    )
-    all_hotas = pd.concat([oracle_df['HOTA'], learned_df['HOTA']])
-
-    ax.set_xlim(0, all_latencies.max() * 1.1)
-    y_mid = (all_hotas.min() + all_hotas.max()) / 2.0
-    half_span = max((all_hotas.max() - all_hotas.min()) / 2.0 + 1.5, 3.0)
-    ax.set_ylim(y_mid - half_span, y_mid + half_span)
-    ax.set_title(
-        f'End-to-End HyTrack Learned Selector vs. Oracle Tradeoff (w={window_size})',
-        fontsize=12,
-    )
-    ax.set_xlabel('Mean Latency (ms / frame)', fontsize=10)
-    ax.set_ylabel('Sequence HOTA (%)', fontsize=10)
-    ax.grid(True, linestyle='--', alpha=0.5)
-    ax.legend(loc='best', fontsize=8.5)
-
-    fig.tight_layout()
-    if output_png is not None:
-        output_png.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(output_png)
-    if show:
-        plt.show()
-    else:
-        plt.close(fig)
+        fig.tight_layout()
+        if output_png is not None:
+            output_png.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(output_png, bbox_inches='tight')
+            if ieee:
+                fig.savefig(output_png.with_suffix('.pdf'), bbox_inches='tight')
+        if show:
+            plt.show()
+        else:
+            plt.close(fig)
 
 
 def summarize_fold_consensus(
