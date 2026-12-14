@@ -1,6 +1,6 @@
 # HyTrack: Scene-Adaptive Radar Multi-Object Tracking for Real-Time Autonomous Driving
 
-This is my final project for ECE/CS528. It extends RadarMOTR, a transformer neural network based on MOTRv2 that is able to track multiple objects in Range-Doppler maps. The objective of this project is to improve the performance of RadarMOTR through the implementation of a hybrid adaptive tracking approach (`hytrack`) along with model optimization.
+This is my final project for ECE/CS528. It extends RadarMOTR, a transformer neural network based on MOTRv2 that is able to track multiple objects in Range-Doppler maps. The objective of this project is to improve the performance of RadarMOTR through the implementation of a hybrid adaptive tracking approach (`hytrack`) along with model quantization.
 
 ## Repository Structure
 
@@ -12,8 +12,10 @@ This project uses RadarMOTR as a Git submodule.
 
 ## Pipelines and Documentation
 
-- **Oracle Pipeline:** See [`docs/oracle_pipeline.md`](docs/oracle_pipeline.md) or run `./scripts/run_oracle_pipeline.sh -w 20`.
-- **Learned Selector Pipeline:** See [`docs/learned_pipeline.md`](docs/learned_pipeline.md) or run `./scripts/run_learned_sweep.sh -w 20`.
+- **Oracle Pipeline:** See [`docs/oracle_pipeline.md`](docs/oracle_pipeline.md).
+- **Learned Selector Pipeline:** See [`docs/learned_pipeline.md`](docs/learned_pipeline.md).
+- **Quantization Pipeline:** See [`docs/quantization_pipeline.md`](docs/quantization_pipeline.md).
+- **Jetson Benchmarks:** See [`docs/jetson_benchmarks.md`](docs/jetson_benchmarks.md) for full Orin Nano benchmarking.
 - **IEEE Figures:** Generate publication plots via `python -m hytrack.tools.plot_ieee_figures -s val -w 20 -t lr_clf`.
 
 ## Setup and Installation Steps
@@ -22,7 +24,7 @@ This project uses RadarMOTR as a Git submodule.
 
 - **Hardware:** NVIDIA CUDA-capable GPU (x86_64 workstation or NVIDIA Jetson Orin Nano)
 - **x86_64 Linux / WSL2:** Python 3.11, CUDA Toolkit 11.8 (`nvcc`, `cupti`, `nvtx`), GCC/G++ 10 (`< 11` for compiling `MultiScaleDeformableAttention`), and PyTorch 2.1 (`+cu118`)
-- **NVIDIA Jetson Orin Nano (ARM64 / JetPack):** WIP
+- **NVIDIA Jetson Orin Nano (ARM64 / JetPack 6):** PyTorch 26.06 (`sm_87`), `MAXN` mode (`sudo nvpmodel -m 0 && sudo jetson_clocks`), `jtop`, and `Dockerfile.jetson`
 
 ### 1. Clone the Repository
 
@@ -45,7 +47,7 @@ The RadarMOTR submodule has separate branches for different hardware environment
 
 | Branch | Environment | Description |
 |---|---|---|
-| `master` | x86_64 Workstation / Linux | Standard RadarMOTR implementation |
+| `master` | x86_64 Workstation / Linux | Standard RadarMOTR implementation | 
 | `jetson` | NVIDIA Jetson Orin Nano | Includes Jetson-specific modifications |
 
 **x86_64 Workstation / Linux**
@@ -70,7 +72,33 @@ git pull origin jetson
 cd ..
 ```
 
-### 3. Update the main repository
+### 3. Build and Launch the Docker Container
+
+Use the hardware-specific Dockerfile to build the image and mount your local repository into `/workspace/HyTrack`:
+
+**x86_64 Workstation / Laptop (`CUDA 11.8`, `sm_75`)**
+```bash
+docker build -f Dockerfile.laptop -t hytrack:cu118 .
+
+docker run --rm -it --gpus all --network host \
+  -v "$(pwd)":/workspace/HyTrack \
+  hytrack:cu118
+```
+
+**NVIDIA Jetson Orin Nano (`JetPack 6`, `sm_87`, `jtop` telemetry)**
+Lock power mode (`MAXN`) and clocks on the Jetson host first, then mount `/run/jtop.sock` into the container:
+```bash
+sudo nvpmodel -m 0 && sudo jetson_clocks
+
+docker build -f Dockerfile.jetson -t hytrack:jetson .
+
+docker run --rm -it --runtime nvidia --network host \
+  -v /run/jtop.sock:/run/jtop.sock \
+  -v "$(pwd)":/workspace/HyTrack \
+  hytrack:jetson
+```
+
+### 4. Update the main repository
 
 To retrieve the latest changes to the main research repository, run:
 
