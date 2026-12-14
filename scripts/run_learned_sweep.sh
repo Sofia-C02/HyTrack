@@ -79,6 +79,7 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RADARMOTR_DIR="${REPO_ROOT}/RadarMOTR"
+mkdir -p "${REPO_ROOT}/outputs"
 
 if [[ -z "$MODEL_PATH" ]]; then
   MODEL_PATH="${REPO_ROOT}/outputs/learned_selector_${MODEL_TAG}_w${WINDOW_SIZE}_tau0.joblib"

@@ -61,6 +61,7 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RADARMOTR_DIR="${REPO_ROOT}/RadarMOTR"
+mkdir -p "${REPO_ROOT}/outputs"
 
 DATASET_NAME="rdtrack-${SPLIT}"
 SOURCE_DATASET="data/dataset/RDTrack/${DATASET_NAME}"
