@@ -24,15 +24,25 @@ sudo nvpmodel -m 0 && sudo jetson_clocks
 ```
 
 ### Build and Launch the Jetson Container
-From the `HyTrack` repository root:
+From the `HyTrack` repository root (note that `make run-jetson` automatically runs `sudo nvpmodel -m 0 && sudo jetson_clocks` before launching the container):
+```bash
+make build-jetson
+make run-jetson
+```
+
+<details>
+<summary>Equivalent raw Docker commands</summary>
+
 ```bash
 docker build -f Dockerfile.jetson -t hytrack:jetson .
 
 docker run --rm -it --runtime nvidia --network host \
   -v /run/jtop.sock:/run/jtop.sock \
-  -v "\$(pwd)":/workspace/HyTrack \
+  -v "$(pwd)":/workspace/HyTrack \
   hytrack:jetson
 ```
+</details>
+
 
 ### Dry-Run Verification (`-r 1`)
 Verify CUDA extensions, `jtop` power/RAM logging, and CSV generation on `val` before starting multi-run sweeps:
@@ -53,7 +63,7 @@ Run standalone `KF`, standalone `RadarMOTR (FP32)`, and the `Oracle` Pareto swee
 ```bash
 ./scripts/run_oracle_pipeline.sh -w 5 -s val -r 3 --jetson
 for w in 10 20 30; do
-  ./scripts/run_oracle_pipeline.sh -w "\$w" -s val -r 3 --jetson --skip-baselines
+  ./scripts/run_oracle_pipeline.sh -w "$w" -s val -r 3 --jetson --skip-baselines
 done
 python -m hytrack.tools.plot_window_ablation -w 5 10 20 30 -s val -n val_window_ablation
 ```

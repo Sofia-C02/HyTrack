@@ -74,9 +74,17 @@ cd ..
 
 ### 3. Build and Launch the Docker Container
 
-Use the hardware-specific Dockerfile to build the image and mount your local repository into `/workspace/HyTrack`:
+Use the provided `Makefile` shortcuts (or run the equivalent `docker` commands directly) to build the hardware-specific image and mount your local repository into `/workspace/HyTrack`:
 
 **x86_64 Workstation / Laptop (`CUDA 11.8`, `sm_75`)**
+```bash
+make build-laptop
+make run-laptop
+```
+
+<details>
+<summary>Equivalent raw Docker commands</summary>
+
 ```bash
 docker build -f Dockerfile.laptop -t hytrack:cu118 .
 
@@ -84,9 +92,18 @@ docker run --rm -it --gpus all --network host \
   -v "$(pwd)":/workspace/HyTrack \
   hytrack:cu118
 ```
+</details>
 
 **NVIDIA Jetson Orin Nano (`JetPack 6`, `sm_87`, `jtop` telemetry)**
-Lock power mode (`MAXN`) and clocks on the Jetson host first, then mount `/run/jtop.sock` into the container:
+`make run-jetson` automatically locks power mode (`MAXN`) and clocks on the Jetson host before mounting `/run/jtop.sock` into the container:
+```bash
+make build-jetson
+make run-jetson
+```
+
+<details>
+<summary>Equivalent raw Docker commands</summary>
+
 ```bash
 sudo nvpmodel -m 0 && sudo jetson_clocks
 
@@ -97,6 +114,8 @@ docker run --rm -it --runtime nvidia --network host \
   -v "$(pwd)":/workspace/HyTrack \
   hytrack:jetson
 ```
+</details>
+
 
 ### 4. Update the main repository
 
@@ -149,7 +168,7 @@ Replace `<branch>` with the appropriate branch name (`master` or `jetson`).
 
 ## Testing and Code Quality
 
-The project uses pytest for testing and Ruff for linting and formatting.
+The project uses pytest for testing and Ruff for linting and formatting. You can run these via the `Makefile` (`make test`, `make lint`, `make format`) or directly via CLI.
 
 ### Install Package and Development Dependencies
 
@@ -162,31 +181,27 @@ pip install -e ".[dev,train,paper]" --no-deps
 ### Run Tests
 
 ```bash
-pytest
+make test
+# or: pytest
 ```
 
 ### Run Ruff
 
-Check for linting issues:
+Check for linting and formatting issues:
 
 ```bash
-ruff check src/ tests/
+make lint
+# or:
+# ruff check src/ tests/
+# ruff format --check src/ tests/
 ```
 
-Check formatting:
+Automatically fix linting issues and format code:
 
 ```bash
-ruff format --check src/ tests/
+make format
+# or:
+# ruff check src/ tests/ --fix
+# ruff format src/ tests/
 ```
 
-Automatically fix linting issues:
-
-```bash
-ruff check src/ tests/ --fix
-```
-
-Format code:
-
-```bash
-ruff format src/ tests/
-```

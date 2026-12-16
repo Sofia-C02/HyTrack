@@ -3,9 +3,7 @@ from research.selector.features import extract_frame_features
 
 
 def test_extract_frame_features():
-    sequence = RadarSequence(
-        'RadarMOTR/data/dataset/RDTrack/rdtrack-train/rdtrack0001'
-    )
+    sequence = RadarSequence('RadarMOTR/data/dataset/RDTrack/rdtrack-train/rdtrack0001')
     image, targets = sequence[0]
     proposals = targets['proposals']
 

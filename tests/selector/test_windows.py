@@ -3,9 +3,7 @@ from research.selector.windows import extract_window_features
 
 
 def test_extract_window_features():
-    sequence = RadarSequence(
-        'RadarMOTR/data/dataset/RDTrack/rdtrack-train/rdtrack0001'
-    )
+    sequence = RadarSequence('RadarMOTR/data/dataset/RDTrack/rdtrack-train/rdtrack0001')
     window_size = 20
 
     windows = extract_window_features(sequence, window_size)

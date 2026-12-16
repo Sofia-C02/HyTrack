@@ -1,9 +1,7 @@
-
 from argparse import Namespace
 
 import numpy as np
 import torch
-
 from trackers.kf import KFTracker
 from trackers.util.kf import associate_detections_to_trackers
 
@@ -12,10 +10,8 @@ def test_association_rejects_pairs_beyond_distance_threshold():
     detections = np.array([[10.0, 10.0, 0]])
     trackers = np.array([[0.0, 0.0, 0]])
 
-    matches, unmatched_dets, unmatched_trks = (
-        associate_detections_to_trackers(
-            detections, trackers, dist_threshold=5.0
-        )
+    matches, unmatched_dets, unmatched_trks = associate_detections_to_trackers(
+        detections, trackers, dist_threshold=5.0
     )
 
     assert matches.shape == (0, 2)
@@ -27,10 +23,8 @@ def test_association_returns_accepted_pairs_once():
     detections = np.array([[1.0, 1.0, 0]])
     trackers = np.array([[0.0, 0.0, 0]])
 
-    matches, unmatched_dets, unmatched_trks = (
-        associate_detections_to_trackers(
-            detections, trackers, dist_threshold=5.0
-        )
+    matches, unmatched_dets, unmatched_trks = associate_detections_to_trackers(
+        detections, trackers, dist_threshold=5.0
     )
 
     assert matches.shape == (1, 2)
@@ -57,9 +51,7 @@ def test_kf_preserves_original_proposals():
 
     tracker.model = MockModel()
 
-    proposals = torch.tensor([
-        [5.0, 5.0, 4.0, 4.0, 1.0]
-    ])
+    proposals = torch.tensor([[5.0, 5.0, 4.0, 4.0, 1.0]])
     original_proposals = proposals.clone()
 
     image = torch.ones((1, 10, 10))
